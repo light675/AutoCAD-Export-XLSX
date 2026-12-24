@@ -1,0 +1,24 @@
+# CAD 图纸与导出数据（避免上传客户图纸及报价数据）
+*.dxf
+*.dwg
+*.bak
+*.csv
+*.xlsx
+*.xls
+*.pdf
+
+# 本地品牌 Logo 与真实工厂/银行配置
+quote_config.json
+*.png
+*.jpg
+*.jpeg
+
+# Python 缓存与虚拟环境
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
