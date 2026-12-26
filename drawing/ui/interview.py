@@ -69,7 +69,7 @@ class Interview(QDialog):
         self.text = QPlainTextEdit()
         self.text.setAccessibleName("需求沟通记录")
         self.text.setPlaceholderText(
-            "例如，柜体 C01，墙号 W01，左距 80，底高 0，宽 1500，高 2400，总深 580。"
+            "柜体 C01，墙号 W01，左距 80，底高 0，宽高深 1.5×2.4×0.58米，每格3块层板，4扇门。\n连写尺寸须注明顺序。可用毫米、厘米或米，省略单位按毫米。"
         )
         self.text.textChanged.connect(self.count)
         box.addWidget(self.text, 1)

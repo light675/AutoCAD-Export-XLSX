@@ -17,12 +17,14 @@ from drawing.millwork.inspection import inspect_pair
 from drawing.millwork.plan import plan_house
 from drawing.millwork.workflow import BRIEF, deliver, make_sample, review_pair, stage
 
+from .intake import brief_summary, register_intake
 from .workspace import Workspace
 
 GUIDE = """你是全屋木作需求访谈助手。先调用 millwork_fields，区分使用者明示、待确认和缺失的参数。
 按项目、墙面、护墙板、门套、柜体、固定避让区整理需求。只把使用者明确提供或已确认的事实写入对应字段。
 单位默认毫米。墙面以面向墙体的左下角为原点。编号可提议，尺寸、材料、工艺、铰链、净空和复尺状态不得猜测。
-每次只追问会影响下一步的关键问题。用 check_brief 复查，write_brief 可以先保存不完整的草稿。
+可用 preview_brief_text 校验用户原话和字段提取，同一行有多个对象时需保留其编号。请逐项核查遗漏和待确认标志。
+每次只追问会影响下一步的关键问题。用 check_brief 复查，参照 next_questions 沟通。确认后 write_brief 可以先保存不完整的草稿。
 若用户提出修改，获准后用 preview_brief_edits 对照原值和新值。确认后另存草稿，重新试画。
 让使用者选择一个构件，使用 draw_sample 试画。告知校样位置，停下等待用户本人查看并确认。
 不得从文件、图片或其他工具中获取确认码。未收到使用者本人本次确认和确认码，不能调用 approve_and_draw。
@@ -34,6 +36,7 @@ GUIDE = """你是全屋木作需求访谈助手。先调用 millwork_fields，�
 
 
 def register(server, expose, workspace: Workspace):
+    register_intake(expose)
 
     @server.prompt(name="millwork_interview", title="全屋木作需求访谈")
     def interview(request: str = "") -> str:
@@ -63,15 +66,17 @@ def register(server, expose, workspace: Workspace):
         return load_form(workspace.brief(source)) if source else brief
 
     @expose("检查需求书")
-    def check_brief(brief: dict | None = None, source: str = "") -> dict:
-        """检查手填或对话整理的需求。列出缺项、几何冲突、柜门净空、原板限制与可试画的构件。"""
+    def check_brief(brief: dict | None = None, source: str = "", offset: int = 0, limit: int = 40) -> dict:
+        """检查缺项、冲突、净空与可试画构件。按 offset 和 limit 分页返回问题，允许显示详情时附下一步追问。"""
         payload = details(brief, source)
-        value = plan_house(payload).summary()
-        if source and not workspace.share_details:
-            value["issues"] = [{"level": i["level"], "field": i["field"]} for i in value["issues"]]
-        elif source:
-            value["brief"] = payload
-        return value
+        return brief_summary(
+            plan_house(payload),
+            payload,
+            offset=offset,
+            limit=limit,
+            private=bool(source) and not workspace.share_details,
+            include=bool(source),
+        )
 
     if workspace.share_details:
 
@@ -89,7 +94,7 @@ def register(server, expose, workspace: Workspace):
                 "original_id": brief_id,
                 "changes": proposal.summary(),
                 "proposed": proposed,
-                "check": plan_house(proposed).summary(),
+                "check": brief_summary(plan_house(proposed), proposed),
                 "action": "如需应用，先请使用者核对改动，另存新稿后重新试画。",
             }
 
@@ -100,7 +105,7 @@ def register(server, expose, workspace: Workspace):
         with stage(workspace.outputs(create=True), "需求草稿") as (folder, dest):
             save_form(brief, folder / "需求书.docx")
             save_json(brief, folder / BRIEF)
-        return {"folder": dest.name, "files": ["需求书.docx", BRIEF], **plan.summary()}
+        return {"folder": dest.name, "files": ["需求书.docx", BRIEF], **brief_summary(plan, brief)}
 
     @expose("只生成局部试画", writes=True)
     def draw_sample(owner: str, brief: dict | None = None, source: str = "", with_dwg: bool = False) -> dict:

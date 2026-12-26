@@ -134,7 +134,12 @@ class WoodPage(QWidget):
         self.notes.setMinimumHeight(58)
         right.addWidget(self.notes, 1)
         self.jump_button = button("回到所选项", lambda: self.revise(self.notes.currentItem()), "flat", "back")
-        right.addWidget(self.jump_button, 0, Qt.AlignLeft)
+        actions = layout(gap=6)
+        actions.addWidget(self.jump_button)
+        self.follow_up = button("整理追问", self.ask_missing, "flat", "rename")
+        actions.addWidget(self.follow_up)
+        actions.addStretch()
+        right.addLayout(actions)
         bar.addLayout(right, 4)
         self.check_box.addLayout(bar, 1)
         self.native_state = label("", "note", wrap=True)
@@ -219,11 +224,25 @@ class WoodPage(QWidget):
         attached = self.plan if self.plan and job.brief_id == self.plan.brief.digest else None
         show_book(self, job.folder / name, attached, job.report_id)
 
-    def interview(self):
+    def ask_missing(self):
+        from .wood_questions import QuestionsDialog
+
+        if not self.plan or not self.plan.brief.issues:
+            return
+        dialog = QuestionsDialog(self, self.plan.brief, self.editor.payload())
+        use = dialog.exec() == QDialog.Accepted
+        answer = dialog.reply.toPlainText()
+        dialog.deleteLater()
+        if use and answer.strip():
+            self.interview(initial=answer)
+
+    def interview(self, checked=False, *, initial=""):
         from .interview import Interview
 
         current = self.editor.payload()
         dialog = Interview(self, self.model_config, current if current != template() else None)
+        if initial:
+            dialog.text.setPlainText(initial)
         accepted = dialog.exec() == QDialog.Accepted
         self.model_config = dialog.config
         data, merged = dialog.payload, dialog.merged
@@ -399,6 +418,7 @@ class WoodPage(QWidget):
             item.setData(Qt.UserRole, issue.field)
             self.notes.addItem(item)
         self.jump_button.setVisible(bool(issues))
+        self.follow_up.setVisible(bool(issues))
         if issues:
             self.notes.setCurrentRow(0)
         self.native_state.setText(

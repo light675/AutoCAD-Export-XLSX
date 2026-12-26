@@ -215,6 +215,7 @@ def millwork_test(samples, root, window, app):
     from .ui.interview import Interview
     from .ui.mcp_setup import Connection
     from .ui.paired_solids import SolidDialog
+    from .ui.wood_questions import QuestionsDialog
     from .ui.wood_quote import EstimateDialog
 
     # 便携包自检不需要 AutoCAD、网络或客户图纸，也不代替操作者确认试画。
@@ -234,6 +235,13 @@ def millwork_test(samples, root, window, app):
     draft.present(notes)
     require(draft.apply.isEnabled(), "沟通记录不能带入表单")
     draft.close()
+    questions = QuestionsDialog(page, plan_house({}).brief, {})
+    questions.use_format()
+    require(
+        "待填写" in questions.reply.toPlainText() and not questions.use.isEnabled(),
+        "缺项追问未填写时不应继续",
+    )
+    questions.close()
     connection = Connection(page, root)
     require("--workspace" in connection.code.toPlainText(), "MCP 配置缺少工作区")
     connection.close()

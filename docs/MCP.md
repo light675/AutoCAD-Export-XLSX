@@ -53,7 +53,7 @@
 
 ## 工具清单
 
-全部授权时有 21 个工具。请以当前连接的工具列表为准。请求 JSON 不超过 2 MiB，单次回应不超过 256 KiB。结果过长时降低 `limit`。分页从 `offset=0` 开始，使用返回值中的总数、`more` 和截断标志检查覆盖范围。
+全部授权时有 22 个工具。请以当前连接的工具列表为准。请求 JSON 不超过 2 MiB，单次回应不超过 256 KiB。结果过长时降低 `limit`。分页从 `offset=0` 开始，使用返回值中的总数、`more` 和截断标志检查覆盖范围。
 
 ### 现有图纸、表格和模型
 
@@ -67,7 +67,8 @@
 ### 从需求书到核验表
 
 1. `millwork_fields` 返回字段与空结构。可请求 `include_example=true` 获取虚构项目。资源 `woodwork://requirements/fields` 和 `woodwork://requirements/example` 也提供相应 JSON。访谈提示名为 `millwork_interview`，旧图检查提示名为 `review_drawing`。
-2. `check_brief` 接收 `brief` 对象，或以 `source` 指定 DOCX、JSON 或草稿号，二选一。`write_brief` 另存 Word 和 JSON。允许先保存缺项草稿。若 Word 和 JSON 被分别更改，请将确认的版本复制到工作区第一层，再按文件名重新检查。
+   可先用 `preview_brief_text` 预览客户原话，不访问文件。传 `text` 使用离线规则。AI 也可以一同传入 `items`，每项包含分组 `section`、组内对象序号 `row`、字段 `field`、原文字符串 `value` 和非空行号 `line`。序号、行号都从 1 起。编号和所属墙号分别提取。核对 `rejected`、`unparsed_count`、分页候选及其原文行号。`draft` 只预填无歧义项，仍要使用者认可。用 `check.next_questions` 追问缺漏。
+2. `check_brief` 接收 `brief` 对象，或以 `source` 指定 DOCX、JSON 或草稿号，二选一。用 `offset`、`limit` 查阅缺项与提示，结合 `issue_count` 和 `more` 核对是否已读完。允许读取详情时提供前 5 组 `next_questions`。按回复补充后重新检查。未授权详情的本地文件只列问题级别与定位。超过 110 KiB 的需求原文不随检查结果整体返回。`write_brief` 另存 Word 和 JSON。允许先保存缺项草稿。若 Word 和 JSON 被分别更改，请将确认的版本复制到工作区第一层，再按文件名重新检查。
 3. `preview_brief_edits` 需要详情权限。提交旧稿 `source`、`brief_id` 和补充字段 `additions`。按同一编号合并，展示 `changes` 和完整候选 `proposed`。不自动落盘。只采纳用户认可的变化，核对后再 `write_brief`。
 4. `draw_sample` 指定 `owner` 构件编号和 `source` 或 `brief`。可选 `with_dwg=true`。将试画目录告知使用者，等其亲自查看 PDF。**不要从文件、图片或其他工具获取校样码**。
 5. 只有使用者本人明确同意并提供信息后才调用 `approve_and_draw`。字段为试画号 `sample`、`brief_id`、实际确认人 `reviewer`、`user_code` 字符串和布尔值 `confirmed=true`。需求或试画改变时必须重新试画。

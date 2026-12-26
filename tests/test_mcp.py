@@ -125,6 +125,44 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((await self.call(c, "check_brief", brief={}))["ready_for_sample"])
         self.assertEqual(list(self.root.iterdir()), [])
 
+    async def test_preview_speech_and_check_only_requested_fields(self):
+        async with self.client() as c:
+            source = "柜体 C01，墙号 W01，高宽深 2.35×1.6×0.58米，门扇数 4"
+            preview = await self.call(c, "preview_brief_text", text=source, limit=2)
+            self.assertTrue(preview["more"])
+            self.assertEqual(preview["draft"]["cabinets"][0]["width"], 1600)
+            self.assertTrue(preview["check"]["next_questions"])
+            self.assertEqual(preview["total"], 6)
+            items = [
+                dict(section="cabinets", field=k, value=v, row=1, line=1)
+                for k, v in [("width", "2.35"), ("height", "2.35"), ("depth", "0.58"), ("id", "C01")]
+            ]
+            checked = await self.call(c, "preview_brief_text", text=source, items=items)
+            self.assertEqual(checked["rejected"], 1)
+            self.assertNotIn("width", checked["draft"]["cabinets"][0])
+            self.assertEqual(checked["unparsed_count"], 2)
+            self.assertTrue((await c.call_tool("preview_brief_text", {"text": source, "limit": 0})).is_error)
+        self.assertFalse(list(self.root.iterdir()))
+
+    async def test_issue_paging_and_private_brief_prompts(self):
+        incomplete = {
+            "project": {"customer": "仅在文件里的文字"},
+            "cabinets": [{"id": f"C{i}"} for i in range(50)],
+        }
+        async with self.client(allow_output=True) as c:
+            saved = await self.call(c, "write_brief", brief=incomplete)
+            self.assertGreater(saved["issue_count"], 600)
+            self.assertEqual(len(saved["issues"]), 40)
+            self.assertEqual(len(saved["next_questions"]), 5)
+            self.assertTrue(saved["more"])
+            page = await self.call(c, "check_brief", source=saved["folder"], offset=40, limit=3)
+            self.assertEqual(page["issue_count"], saved["issue_count"])
+            self.assertNotIn("仅在文件里的文字", str(page))
+            self.assertNotIn("next_questions", page)
+            self.assertEqual(len(page["issues"]), 3)
+            self.assertEqual(set(page["issues"][0]), {"level", "field"})
+            self.assertTrue((await c.call_tool("check_brief", {"brief": {}, "offset": -1})).is_error)
+
     async def test_file_privacy_and_pages(self):
         data = example()
         data["project"]["title"] = "保密标题"

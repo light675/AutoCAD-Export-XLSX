@@ -16,7 +16,10 @@ from drawing.millwork.fields import field_guide
 from drawing.millwork.fields import template as brief_template
 from drawing.millwork.form import load_form, save_form
 from drawing.millwork.interview import local_notes, request_notes
+from drawing.millwork.paired_solids import compare_solids
 from drawing.millwork.plan import plan_house
+from drawing.millwork.questions import questions as brief_questions
+from drawing.millwork.results import read_checks
 from drawing.naming.offline import LocalModel
 from drawing.naming.offline import infer as local_suggestions
 from drawing.naming.provider import Config as ModelConfig
@@ -67,6 +70,9 @@ __all__ = [
     "load_form",
     "save_form",
     "plan_house",
+    "brief_questions",
+    "read_checks",
+    "compare_solids",
     "propose_changes",
     "local_notes",
     "request_notes",

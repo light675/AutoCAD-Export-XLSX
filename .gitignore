@@ -82,3 +82,4 @@ local-config.json
 *.json.tmp
 !docs/wood-checks.png
 !docs/wood-3d.png
+!docs/wood-questions.png
