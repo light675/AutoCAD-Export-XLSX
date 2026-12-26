@@ -1,707 +1,1156 @@
-"""
-将 export_factory_csv.py 导出的「*_1_最新定稿下料表.csv」一键生成
-PDF 打印风格定制产品报价表 Excel（.xlsx）
-
-特点：
-  1. 自动按「部件编号」分组（无编号行按「图框ID」分组），合并产品名称与编号总报价
-  2. 保留模板顶部「客户信息 / 工厂信息 / 表面工艺」、双层表头「规格尺寸(长/宽/厚)」及底部「安装费 / 运输搬运费 / 补项 / 五金说明 / 付款条款 / 开户信息」
-  3. 全表动态 Excel 公式：数量(长*宽*件数/1e6)、金额合计、编号总报价、小计、总金额
-  4. 自动识别冲突/待复尺/疑似整柜外廓/无编号重复框并标琥珀色提醒，不误计入
-  5. 支持通过本地 quote_config.json 配置厂名、联系方式、收款账号及品牌 Logo（不纳入 Git 版本控制）
-  6. 附带「汇总与看板」工作表（含动态公式与图表）+「明细台账（可筛选）」工作表 + A4 横向打印设置
-
-安装依赖：pip install openpyxl pandas
-运行方式：
-  python csv_to_quote_xlsx.py 示例图纸_1_最新定稿下料表.csv
-  python csv_to_quote_xlsx.py                         # 自动查找同级目录 *_1_最新定稿下料表.csv
-"""
+"""从 CSV 或已解析的 DXF 生成可打印的报价、汇总、明细台账与图纸清单。"""
 
 from __future__ import annotations
 
 import json
 import re
 import sys
+from itertools import groupby
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
-import openpyxl
-import pandas as pd
+from openpyxl import Workbook
 from openpyxl.chart import BarChart, Reference
+from openpyxl.chart.series import SeriesLabel
+from openpyxl.chart.shapes import GraphicalProperties
 from openpyxl.drawing.image import Image as XLImage
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Font
 
-# ================= 默认占位配置（可在本地 quote_config.json 中覆盖） =================
+from quote_data import ACTIONS, UNITS, date_value, number, prepare_lines, read_csv
+from review_groups import REVIEW, write_review
+from workbook_style import (
+    AMBER,
+    AREA,
+    BLUE,
+    CNY,
+    COUNT,
+    ERROR,
+    GOLD,
+    HEAD_ROW,
+    INK,
+    INPUT,
+    MINT,
+    MIST,
+    MONEY,
+    MUTED,
+    PAPER,
+    RED,
+    RULE,
+    TEAL,
+    TEXT,
+    WARN,
+    display_width,
+    fill,
+    height_for,
+    link,
+    numeric_format,
+    put,
+    setup,
+    span,
+    table_header,
+    validate,
+    widths,
+)
+
+QUOTE = "报价表（打印版）"
+SUMMARY = "汇总与看板"
+RATES = "分类单价"
+LEDGER = "明细台账（可筛选）"
+DATA_START = 10
+PRINT_WIDTHS = (6, 16, 24, 9.5, 9.5, 8, 8, 11, 7, 12, 14, 14, 9, 32)
 DEFAULT_CONFIG = {
     "quote_title": "全屋定制产品报价表",
-    "factory_name": "XX木制品厂（请填写）",
-    "factory_phone_boss": "电话：待填写　　负责人：待填写",
-    "factory_addr": "地址：待填写",
-    "craft_text": "产品信息（规格：mm）　　　【　　　产品表面工艺：木蜡油（请按实际确认）　　　】",
-    "hw_note": "包含常规门铰、导轨、普通灯带，不包含其他功能五金（按实际合同调整）",
-    "mat_note": "材料与涂装工艺说明（请按实际合同填写）",
-    "pay_terms": "其他备注：定金、复尺下单、发货前付款及验收尾款条款（请按本项目实际合同确认）",
-    "bank_name": "待填写（开户银行）",
-    "bank_acct": "待填写（开户账号）",
-    "bank_holder": "待填写（开户名称）",
+    "factory_name": "",
+    "factory_phone_boss": "",
+    "factory_addr": "",
+    "craft_text": "产品规格以毫米为单位，金额以人民币元为单位。",
+    "hw_note": "",
+    "mat_note": "",
+    "pay_terms": "",
+    "bank_name": "",
+    "bank_acct": "",
+    "bank_holder": "",
     "logo_filename": "company_logo.png",
-    "brand_fallback_text": "定制品牌\nCustom Brand",
+    "brand_fallback_text": "",
 }
 
 
-def _load_quote_config() -> dict[str, str]:
+def load_config(folder: Path):
+    base = Path(__file__).resolve().parent
     cfg = dict(DEFAULT_CONFIG)
-    candidates = [
-        Path(__file__).resolve().parent / "quote_config.json",
-        Path.cwd() / "quote_config.json",
-    ]
-    for p in candidates:
-        if p.exists():
+    # 只加载工具目录或当前工作目录下的配置，不从陌生图纸读取配置。
+    for path in dict.fromkeys([base / "quote_config.json", Path.cwd() / "quote_config.json"]):
+        if path.is_file():
             try:
-                user_cfg = json.loads(p.read_text(encoding="utf-8"))
-                if isinstance(user_cfg, dict):
-                    cfg.update({k: str(v) for k, v in user_cfg.items() if v is not None})
+                values = json.loads(path.read_text(encoding="utf-8-sig"))
+                if not isinstance(values, dict):
+                    raise ValueError("配置须为 JSON 对象")
+                cfg.update({k: str(v) for k, v in values.items() if k in cfg and v is not None})
+                base = path.parent
                 break
-            except Exception as exc:
-                print(f"[警告] 读取配置文件 {p.name} 失败，使用默认占位配置: {exc}")
-    return cfg
+            except (OSError, ValueError) as exc:
+                print(f"[警告] 读取 {path.name} 失败，使用默认值。{exc}")
+    logo = Path(cfg["logo_filename"])
+    for location in (base, folder):
+        if (location / logo).is_file():
+            return cfg, location / logo
+    return cfg, None
 
 
-_CFG = _load_quote_config()
-QUOTE_TITLE = _CFG["quote_title"]
-FACTORY_NAME = _CFG["factory_name"]
-FACTORY_PHONE_BOSS = _CFG["factory_phone_boss"]
-FACTORY_ADDR = _CFG["factory_addr"]
-CRAFT_TEXT = _CFG["craft_text"]
-HW_NOTE = _CFG["hw_note"]
-MAT_NOTE = _CFG["mat_note"]
-PAY_TERMS = _CFG["pay_terms"]
-BANK_NAME = _CFG["bank_name"]
-BANK_ACCT = _CFG["bank_acct"]
-BANK_HOLDER = _CFG["bank_holder"]
-LOGO_FILENAME = _CFG["logo_filename"]
-BRAND_FALLBACK_TEXT = _CFG["brand_fallback_text"]
-# ===============================================================
+def short_label(value, limit=80):
+    if display_width(value) <= limit:
+        return value
+    return value[: max(1, (limit - 12) // 2)] + "…见台账"
 
-FONT_NAME = "Microsoft YaHei"
-C_DARK = "3E2F26"
-C_SUB = "EFE6DC"
-C_BAND = "FAF7F2"
-C_WHITE = "FFFFFF"
-C_TAUPE = "E5DACB"
-C_AMBER_BG = "FFF4E0"
-C_AMBER_TXT = "92400E"
-C_INPUT_BG = "F4F8FD"
-C_INPUT_TXT = "1D4ED8"
-C_SAGE_BG = "EEF3EF"
-C_BORDER = "C8BEB3"
-C_BORDER_DK = "4A3728"
-C_TEXT = "231F1D"
-C_MUTED = "6B5F57"
 
-thin = Side(style="thin", color=C_BORDER)
-thin_dk = Side(style="thin", color=C_BORDER_DK)
-med_dk = Side(style="medium", color=C_BORDER_DK)
-double_dk = Side(style="double", color=C_BORDER_DK)
+def write_rates(ws, lines):
+    """按大类及单位一次填价。单行已有单价或手工改价优先。"""
+    categories = sorted({line.category for line in lines})
+    dims = (24,) + (14,) * len(UNITS) + (14,)
+    widths(ws, dims)
+    last = len(dims)
+    ws.sheet_properties.tabColor = BLUE
+    ws.row_dimensions[1].height = 36
+    ws.row_dimensions[2].height = 26
+    ws.row_dimensions[3].height = 24
+    ws.row_dimensions[4].height = 29
+    span(ws, 1, 1, last - 2, "分类单价（元）", bg=INK, color=PAPER, bold=True, size=15, indent=1)
+    link(span(ws, 1, last - 1, last, "返回报价表", bg=TEAL, align="center"), QUOTE, "I10", dark=True)
+    span(
+        ws,
+        2,
+        1,
+        last,
+        "按构件大类和计费单位填写通用单价。留空表示未定价，填写 0 表示免费。",
+        color=INK,
+        bg=MINT,
+        indent=1,
+    )
+    span(
+        ws,
+        3,
+        1,
+        last,
+        "同类中有不同材质或工艺时，请在报价页 J 列单独改价。单行改价后不再跟随此表。",
+        color=MUTED,
+        indent=1,
+        bottom=GOLD,
+    )
+    for col, name in enumerate(("构件大类", *UNITS, "明细行数"), 1):
+        put(ws, 4, col, name, bg=TEAL, color=PAPER, bold=True, align="center", separator=PAPER)
+    category_rows = {}
+    for r, label in enumerate(categories, 5):
+        category_rows[label] = r
+        ws.row_dimensions[r].height = 31
+        bg = MIST if r % 2 else PAPER
+        put(ws, r, 1, label, bg=bg, color=INK, bold=True, bottom=RULE)
+        for c in range(2, last):
+            put(
+                ws,
+                r,
+                c,
+                bg=INPUT if r % 2 else "F5FAFF",
+                color=BLUE,
+                align="right",
+                fmt=MONEY,
+                separator=PAPER,
+                bottom=RULE,
+            )
+        put(
+            ws,
+            r,
+            last,
+            sum(line.category == label for line in lines),
+            fmt=COUNT,
+            align="right",
+            indent=1,
+            bg=bg,
+            bottom=RULE,
+        )
+    end = 4 + len(categories)
+    validate(ws, [f"B5:H{end}"])
+    setup(ws, f"A1:I{end}", one_page=True)
+    return category_rows
 
-border_cell = Border(left=thin, right=thin, top=thin, bottom=thin)
-border_hdr = Border(left=thin_dk, right=thin_dk, top=med_dk, bottom=thin_dk)
-border_subhdr = Border(left=thin_dk, right=thin_dk, top=thin_dk, bottom=med_dk)
-border_total = Border(left=thin_dk, right=thin_dk, top=thin_dk, bottom=double_dk)
-border_box = Border(left=thin_dk, right=thin_dk, top=thin_dk, bottom=thin_dk)
 
-fill_dark = PatternFill("solid", fgColor=C_DARK)
-fill_sub = PatternFill("solid", fgColor=C_SUB)
-fill_band = PatternFill("solid", fgColor=C_BAND)
-fill_white = PatternFill("solid", fgColor=C_WHITE)
-fill_taupe = PatternFill("solid", fgColor=C_TAUPE)
-fill_amber = PatternFill("solid", fgColor=C_AMBER_BG)
-fill_input = PatternFill("solid", fgColor=C_INPUT_BG)
-fill_sage = PatternFill("solid", fgColor=C_SAGE_BG)
+def rate_formula(row, rate_row):
+    # 不直接引用空价格格，避免在表格引擎中产生虚假的零元报价。
+    units = f"'{RATES}'!$B$4:$H$4"
+    prices = f"'{RATES}'!$B${rate_row}:$H${rate_row}"
+    lookup = f"INDEX({prices},1,MATCH(I{row},{units},0))"
+    return f'=IF(COUNTIF({units},I{row})<>1,"",IF({lookup}="","",{lookup}))'
 
-font_title = Font(name=FONT_NAME, size=18, bold=True, color=C_DARK)
-font_hdr = Font(name=FONT_NAME, size=10, bold=True, color="FFFFFF")
-font_subhdr = Font(name=FONT_NAME, size=9.5, bold=True, color=C_DARK)
-font_body = Font(name=FONT_NAME, size=9, color=C_TEXT)
-font_bold = Font(name=FONT_NAME, size=9, bold=True, color=C_TEXT)
-font_input = Font(name=FONT_NAME, size=9, color=C_INPUT_TXT)
-font_amber = Font(name=FONT_NAME, size=8.5, color=C_AMBER_TXT)
-font_muted = Font(name=FONT_NAME, size=8.5, color=C_MUTED)
-font_total = Font(name=FONT_NAME, size=11, bold=True, color=C_DARK)
 
-al_c = Alignment(horizontal="center", vertical="center", wrap_text=True)
-al_l = Alignment(horizontal="left", vertical="center", wrap_text=True)
-al_r = Alignment(horizontal="right", vertical="center", wrap_text=True)
+def row_quantity(row: int) -> str:
+    """H 只负责单位换算。计入范围由 M 控制，保留待核行的参考量。"""
+    r = row
+    return (
+        f'=IF(OR(COUNT(G{r})=0,G{r}<=0),"核件数",'
+        f'IF(I{r}="平方",IF(OR(COUNT(D{r}:E{r})<>2,MIN(D{r}:E{r})<=0),"核尺寸",D{r}*E{r}*G{r}/1000000),'
+        f'IF(I{r}="米",IF(OR(COUNT(D{r})=0,D{r}<=0),"核长度",D{r}*G{r}/1000),'
+        f'IF(OR(I{r}="件",I{r}="套",I{r}="个",I{r}="项",I{r}="车"),G{r},"核单位"))))'
+    )
 
-PREFIX_MAP = {
-    "B": "B 墙板/饰板",
-    "T": "T 天花板/立板",
-    "D": "D 地脚线",
-    "G": "G 定制柜体",
-    "X": "X 线条/弧线",
-    "HB": "HB 弧板/烤漆门",
-    "HX": "HX 弧线备料",
-    "Z": "Z 桌台",
-    "L": "L 顶立板",
+
+def row_amount(row: int) -> str:
+    r = row
+    return (
+        f'=IF(M{r}<>"计入","",IF(COUNT(H{r})=0,"待核",'
+        f'IF(COUNT(J{r})=0,"待填价",IF(J{r}<0,"核单价",ROUND(H{r}*J{r},2)))))'
+    )
+
+
+def group_amount(first, last):
+    selected = f'COUNTIF(M{first}:M{last},"计入")'
+    return f'=IF({selected}=0,"",IF(COUNT(K{first}:K{last})<{selected},"待补全",SUM(K{first}:K{last})))'
+
+
+def fee_amount(row):
+    return (
+        f'=IF(J{row}="","",IF(OR(COUNT(H{row},J{row})<>2,H{row}<0,J{row}<0),"待补全",ROUND(H{row}*J{row},2)))'
+    )
+
+
+def write_heading(ws, cfg, logo_path, source, lines, end, grand):
+    widths(ws, PRINT_WIDTHS)
+    ws.sheet_properties.tabColor = INK
+    ws.sheet_view.zoomScale = 85
+    for row, ht in enumerate([24, 31, 23, 23, 23, 23, 25, 22, 20], 1):
+        ws.row_dimensions[row].height = ht
+    logo = None
+    if logo_path:
+        try:
+            logo = XLImage(str(logo_path))
+            factor = min(130 / logo.width, 60 / logo.height)
+            logo.width, logo.height = int(logo.width * factor), int(logo.height * factor)
+        except (OSError, ImportError, ValueError) as exc:
+            print(f"[警告] Logo 不可用，使用文字。{exc}")
+    brand = cfg["brand_fallback_text"]
+    if logo or brand:
+        span(
+            ws,
+            1,
+            1,
+            2,
+            None if logo else brand,
+            rows=2,
+            color=TEAL,
+            size=11,
+            bold=True,
+            align="center",
+            wrap=True,
+        )
+        if logo:
+            ws.add_image(logo, "A1")
+    title_col = 3 if logo or brand else 1
+    span(
+        ws,
+        1,
+        title_col,
+        8,
+        cfg["quote_title"],
+        rows=2,
+        bg=INK,
+        color=PAPER,
+        bold=True,
+        size=18,
+        indent=1,
+        wrap=True,
+    )
+    span(ws, 1, 9, 11, "本次报价（元）", bg=TEAL, color=PAPER, align="center", bold=True)
+    span(
+        ws,
+        2,
+        9,
+        11,
+        f"=K{grand}",
+        formula=True,
+        fmt=CNY,
+        bg=TEAL,
+        color=PAPER,
+        size=14,
+        bold=True,
+        align="center",
+    )
+    link(span(ws, 1, 12, 14, "报价进度  ·  查看汇总", bg=MINT, align="center"), SUMMARY, "B2")
+    progress = span(
+        ws,
+        2,
+        12,
+        14,
+        f'="已计价 "&COUNT(K10:K{end})&" / "&COUNTIF(M10:M{end},"计入")&" 行    待核 "&COUNTIF(M10:M{end},"待核")&" 行"',
+        formula=True,
+        bg=MINT,
+        color=INK,
+        bold=True,
+        align="center",
+        wrap=True,
+    )
+    if REVIEW in ws.parent.sheetnames:
+        link(progress, REVIEW, "A1")
+    src = f"来源文件  {source.name}"
+    span(ws, 3, 1, 8, src, color=MUTED, indent=1, bottom=GOLD, wrap=True)
+    ws.row_dimensions[3].height = height_for(src, sum(PRINT_WIDTHS[:8]))
+    days = sorted(
+        {str(date_value(line.source.get("下单日期"))) for line in lines if line.source.get("下单日期")}
+    )
+    period = " 至 ".join(dict.fromkeys([days[0], days[-1]])) if days else "未标注"
+    span(ws, 3, 9, 14, "下单日期  " + period, align="right", indent=1, bottom=GOLD, color=MUTED)
+    clients = sorted({line.source["客户姓名"] for line in lines if line.source.get("客户姓名")})
+    client = clients[0] if len(clients) == 1 else "多位客户，请分开核对" if clients else ""
+    if not client:
+        match = re.search(r"20\d{6}([^_]+?)图纸", source.stem)
+        if match:
+            client = match[1] + "（按文件名推断）"
+    for r, (label, value, factory, field) in enumerate(
+        [
+            ("客户名称", client, "供货方", "factory_name"),
+            ("联系电话", "", "业务联系", "factory_phone_boss"),
+            ("安装地址", "", "工厂地址", "factory_addr"),
+        ],
+        4,
+    ):
+        for left, right, tag in ((1, 2, label), (8, 9, factory)):
+            span(ws, r, left, right, tag, bg=MIST, color=INK, align="center", bold=True, bottom=RULE)
+        for left, right, content in ((3, 7, value), (10, 14, cfg[field])):
+            span(
+                ws,
+                r,
+                left,
+                right,
+                content,
+                color=BLUE if not content or left == 3 else TEXT,
+                indent=1,
+                bottom=RULE,
+                wrap=True,
+            )
+            ws.row_dimensions[r].height = max(
+                ws.row_dimensions[r].height, height_for(content, sum(PRINT_WIDTHS[left - 1 : right]) - 4)
+            )
+    craft = cfg["craft_text"]
+    span(ws, 7, 1, 8, craft, bg=MINT, color=INK, indent=1, wrap=True)
+    link(span(ws, 7, 9, 11, "按类别填单价", bg=MINT, align="center"), RATES, "B5")
+    link(span(ws, 7, 12, 14, "查看台账  ·  待核和排除项不计价", bg=MINT, align="center"), LEDGER, "A4")
+    ws.row_dimensions[7].height = height_for(craft, sum(PRINT_WIDTHS[:8]) - 5, minimum=26)
+    headers = [
+        (1, "序号"),
+        (2, "部件编号"),
+        (3, "部件名称"),
+        (7, "件数"),
+        (8, "计费量"),
+        (9, "单位"),
+        (10, "单价\n（元）"),
+        (11, "金额\n（元）"),
+        (12, "编号小计\n（元）"),
+        (13, "处理"),
+        (14, "工艺与核对事项"),
+    ]
+    for col, text in headers:
+        span(
+            ws,
+            8,
+            col,
+            col,
+            text,
+            rows=2,
+            bg=TEAL if col in (9, 10, 13) else INK,
+            color=PAPER,
+            bold=True,
+            align="center",
+            wrap=True,
+            separator=PAPER,
+        )
+    span(ws, 8, 4, 6, "规格尺寸（mm）", bg=INK, color=PAPER, bold=True, align="center", separator=PAPER)
+    for col, text in enumerate("长宽厚", 4):
+        put(ws, 9, col, text, bg=TEAL, color=PAPER, bold=True, align="center", separator=PAPER)
+
+
+def write_lines(ws, lines, end, category_rows, group_actions):
+    cursor = DATA_START
+    for idx, (_, group) in enumerate(groupby(lines, key=lambda line: line.key)):
+        items = list(group)
+        start = cursor
+        last = start + len(items) - 1
+        base = MIST if idx % 2 else PAPER
+        # 短组保留纵向合并，长组逐行打印编号，翻页后仍能确认所属部件。
+        merged = 1 < len(items) <= 3
+        for line in items:
+            r = cursor
+            cursor += 1
+            top = "B3CDC3" if r == start else None
+            code = line.code or line.frame or "未编号"
+            remark = short_label(line.remark, 106)
+            name = short_label(line.name, 90) or "待补名称"
+            ws.row_dimensions[r].height = max(
+                height_for(remark, PRINT_WIDTHS[13]),
+                height_for(name, PRINT_WIDTHS[2]),
+                height_for(code, PRINT_WIDTHS[1]),
+                25,
+            )
+            put(ws, r, 1, r - DATA_START + 1, bg=base, top=top, color=MUTED, align="center")
+            if not merged or r == start:
+                span(
+                    ws,
+                    r,
+                    2,
+                    2,
+                    code,
+                    rows=len(items) if merged else 1,
+                    top=top,
+                    bg=base,
+                    color=INK,
+                    bold=True,
+                    wrap=True,
+                    align="center",
+                )
+            put(ws, r, 3, name, bg=base, top=top, wrap=True)
+            for c, value in enumerate([*line.size, line.pieces], 4):
+                put(ws, r, c, value, align="right", fmt=numeric_format(value), top=top, bg=base)
+            put(ws, r, 8, row_quantity(r), formula=True, align="right", bg=base, fmt=AREA, top=top)
+            put(ws, r, 9, line.unit, bg=INPUT, color=BLUE, align="center", top=top)
+            linked = line.price is None and not line.source.get("单价")
+            price = rate_formula(r, category_rows[line.category]) if linked else line.price
+            put(ws, r, 10, price, formula=linked, bg=INPUT, color=BLUE, fmt=MONEY, align="right", top=top)
+            put(ws, r, 11, row_amount(r), formula=True, bg=base, fmt=MONEY, align="right", top=top)
+            if not merged or r == start:
+                span(
+                    ws,
+                    r,
+                    12,
+                    12,
+                    group_amount(start, last) if r == start else None,
+                    formula=True,
+                    rows=len(items) if merged else 1,
+                    top=top,
+                    bg=base,
+                    color=INK,
+                    fmt=MONEY,
+                    align="right",
+                    bold=True,
+                )
+            put(
+                ws,
+                r,
+                13,
+                group_actions.get(r, line.action),
+                formula=r in group_actions,
+                bg=INPUT,
+                color=BLUE,
+                align="center",
+                top=top,
+                bold=True,
+            )
+            put(ws, r, 14, remark, bg=base, color=MUTED, top=top, wrap=True)
+
+    validate(ws, [f"I10:I{end}"], options=UNITS)
+    validate(ws, [f"M10:M{end}"], options=ACTIONS)
+    validate(ws, [f"D10:G{end}"], positive=True)
+    validate(ws, [f"J10:J{end}"])
+    for area, condition, bg, color in [
+        (f"M10:N{end}", '$M10="待核"', WARN, AMBER),
+        (f"M10:N{end}", '$M10="排除"', "EFEFEF", "6B7070"),
+        (f"M10:M{end}", 'AND($M10<>"计入",$M10<>"待核",$M10<>"排除")', ERROR, RED),
+        (f"H10:H{end}", "COUNT($H10)=0", ERROR, RED),
+        (f"K10:K{end}", 'AND($M10="计入",COUNT($K10)=0)', WARN, AMBER),
+    ]:
+        ws.conditional_formatting.add(
+            area, FormulaRule(formula=[condition], fill=fill(bg), font=Font(color=color))
+        )
+
+
+def write_totals(ws, cfg, end):
+    sub = end + 1
+    first, last = sub + 1, sub + 4
+    fees, grand = sub + 5, sub + 6
+    ws.row_dimensions[sub].height = 30
+    style = dict(bg=MINT, color=INK, bold=True, top=TEAL)
+    span(ws, sub, 1, 7, "产品小计", indent=1, **style)
+    put(
+        ws,
+        sub,
+        8,
+        f'=SUMIFS(H10:H{end},I10:I{end},"平方",M10:M{end},"计入")',
+        formula=True,
+        fmt=AREA,
+        align="right",
+        **style,
+    )
+    span(ws, sub, 9, 10, "平方米", align="center", **style)
+    span(ws, sub, 11, 12, group_amount(DATA_START, end), formula=True, fmt=CNY, align="right", **style)
+    span(ws, sub, 13, 14, "仅统计计入行的面积和金额", align="center", **style)
+    for i, (title, unit, qty, desc) in enumerate(
+        [
+            ("安装费", "平方", f"=H{sub}", "按计入的板件面积计算"),
+            ("运输搬运费", "车", 1, "按实际车次结算"),
+            ("补项 1", "项", None, "按需填写项目和数量"),
+            ("补项 2", "项", None, "按需填写项目和数量"),
+        ]
+    ):
+        r = first + i
+        ws.row_dimensions[r].height = 25
+        bg = MIST if i % 2 else PAPER
+        span(ws, r, 1, 2, title, bg=bg, bold=True, indent=1)
+        span(ws, r, 3, 7, desc, bg=bg, color=MUTED)
+        put(
+            ws,
+            r,
+            8,
+            qty,
+            formula=i == 0,
+            bg=bg if i == 0 else INPUT,
+            color=TEXT if i == 0 else BLUE,
+            fmt=AREA if i == 0 else COUNT,
+            align="right",
+        )
+        put(ws, r, 9, unit, bg=bg, align="center")
+        put(ws, r, 10, bg=INPUT, color=BLUE, fmt=MONEY, align="right")
+        span(ws, r, 11, 12, fee_amount(r), formula=True, fmt=MONEY, bg=bg, align="right")
+        span(ws, r, 13, 14, "未填单价不收取", bg=bg, color=MUTED, align="center")
+    validate(ws, [f"J{first}:J{last}", f"H{first + 1}:H{last}"])
+    ws.row_dimensions[fees].height = 26
+    span(ws, fees, 1, 10, "安装、运输及补项小计", bg=MINT, color=INK, bold=True, indent=1)
+    span(
+        ws,
+        fees,
+        11,
+        12,
+        f'=IF(COUNTIF(K{first}:K{last},"待补全")>0,"待补全",SUM(K{first}:K{last}))',
+        formula=True,
+        fmt=CNY,
+        bg=MINT,
+        bold=True,
+        color=INK,
+        align="right",
+    )
+    span(ws, fees, 13, 14, bg=MINT)
+    ws.row_dimensions[grand].height = 36
+    span(ws, grand, 1, 10, "本次报价合计（人民币元）", bg=INK, color=PAPER, bold=True, size=12, indent=1)
+    span(
+        ws,
+        grand,
+        11,
+        12,
+        f'=IF(COUNTIF(M10:M{end},"计入")+COUNTIF(M10:M{end},"待核")+COUNTIF(M10:M{end},"排除")'
+        f'<ROWS(M10:M{end}),"核对处理列",IF(COUNTIF(M10:M{end},"计入")=0,"未选明细",'
+        f'IF(COUNT(K{sub},K{fees})<2,"待补全",K{sub}+K{fees})))',
+        formula=True,
+        fmt=CNY,
+        bg=INK,
+        color=PAPER,
+        bold=True,
+        size=12,
+        align="right",
+    )
+    span(
+        ws,
+        grand,
+        13,
+        14,
+        f'=IF(COUNTIF(M10:M{end},"待核")>0,"仍有待核项目","")',
+        formula=True,
+        bg=INK,
+        color="F3DBAA",
+        bold=True,
+        align="center",
+    )
+    foot = grand
+    for label, key in [
+        ("五金说明", "hw_note"),
+        ("材料与工艺", "mat_note"),
+        ("付款条款", "pay_terms"),
+        ("开户银行", "bank_name"),
+        ("开户账号", "bank_acct"),
+        ("开户名称", "bank_holder"),
+    ]:
+        if not cfg[key]:
+            continue
+        foot += 1
+        ws.row_dimensions[foot].height = height_for(cfg[key], sum(PRINT_WIDTHS[2:]) - 6, minimum=26)
+        span(ws, foot, 1, 2, label, bg=MIST, bold=True, color=INK, bottom=RULE, align="center")
+        span(ws, foot, 3, 14, cfg[key], bottom=RULE, wrap=True, indent=1)
+    setup(ws, f"A1:N{foot}", freeze="C10", repeat="8:9")
+    return grand
+
+
+def write_ledger(ws, lines, source):
+    headers = [
+        "报价行",
+        "下单日期",
+        "构件大类",
+        "部件编号",
+        "图框 ID",
+        "部件名称",
+        "长 (mm)",
+        "宽 (mm)",
+        "厚 (mm)",
+        "件数",
+        "计费量",
+        "单位",
+        "单价（元）",
+        "金额（元）",
+        "处理",
+        "工艺",
+        "复核原因",
+        "版本状态",
+        "原始行",
+        "数量来源",
+        "图号或标题",
+        "客户姓名",
+        "产品要求",
+        "布局",
+        "文字图层",
+        "文字 Handle",
+        "图框 Handle",
+        "识别来源",
+    ]
+    sizes = [
+        12,
+        16,
+        20,
+        17,
+        17,
+        26,
+        12,
+        12,
+        12,
+        10,
+        13,
+        10,
+        15,
+        16,
+        11,
+        40,
+        30,
+        26,
+        48,
+        20,
+        26,
+        18,
+        32,
+        13,
+        20,
+        22,
+        18,
+        18,
+    ]
+    table_header(
+        ws,
+        "部件明细台账",
+        f"点击报价行定位到处理列。计费量、单价、金额和处理结果与报价页同步。    来源文件  {source.name}",
+        headers,
+        sizes,
+        freeze=4,
+        count=len(lines),
+        title_end=15,
+    )
+    ws.sheet_view.zoomScale = 85
+    for idx, line in enumerate(lines):
+        r, quote_row = idx + HEAD_ROW + 1, DATA_START + idx
+        raw = line.source
+        bg = MIST if idx % 2 else PAPER
+        # 锁定源行，台账重新排序后仍对应同一条报价明细。
+        vals = [
+            quote_row,
+            date_value(raw.get("下单日期")),
+            line.category,
+            line.code,
+            line.frame,
+            line.name,
+            *([None] * 9),
+            raw.get("备注/工艺", ""),
+            line.reason,
+            raw.get("版本状态", ""),
+            raw.get("原始行", ""),
+            raw.get("数量来源", ""),
+            raw.get("所属图号/标题", ""),
+            raw.get("客户姓名", ""),
+            raw.get("产品名称/总要求", ""),
+            raw.get("布局", ""),
+            raw.get("文字图层", ""),
+            raw.get("文字Handle", ""),
+            raw.get("图框Handle", ""),
+            raw.get("识别来源", ""),
+        ]
+        height = 24
+        for c, value in enumerate(vals, 1):
+            is_formula = 7 <= c <= 15
+            fmt = numeric_format(value)
+            if is_formula:
+                letter = "DEFGHIJKM"[c - 7]
+                ref = f"'{QUOTE}'!${letter}${quote_row}"
+                value = f'=IF({ref}="","",{ref})' if letter in "DEFGIJM" else f"={ref}"
+                if c <= 10:
+                    fmt = numeric_format([*line.size, line.pieces][c - 7])
+                elif c == 11:
+                    fmt = AREA
+                elif c in (13, 14):
+                    fmt = MONEY
+            numeric = c in (7, 8, 9, 10, 11, 13, 14)
+            align = "right" if numeric else "center" if c in (1, 2, 12, 15) else "left"
+            cell = put(
+                ws,
+                r,
+                c,
+                value,
+                formula=is_formula,
+                fmt=fmt,
+                bg=bg,
+                align=align,
+                wrap=not is_formula,
+                color=INK if c in (4, 15) else TEXT,
+            )
+            if c == 1:
+                link(cell, QUOTE, f"M{quote_row}")
+            elif not is_formula:
+                height = max(height, height_for(value, sizes[c - 1]))
+        ws.row_dimensions[r].height = height
+    last = HEAD_ROW + len(lines)
+    ws.conditional_formatting.add(
+        f"O5:Q{last}", FormulaRule(formula=['$O5="待核"'], fill=fill(WARN), font=Font(color=AMBER))
+    )
+    ws.print_area = f"A1:O{last}"
+
+
+def write_summary(ws, lines, grand):
+    widths(ws, (2, 22, 10, 11, 11, 15, 10, 18, 3, 16, 14, 17))
+    ws.sheet_properties.tabColor = TEAL
+    ws.row_dimensions[1].height = 7
+    ws.row_dimensions[2].height = 34
+    ws.row_dimensions[3].height = 22
+    ws.row_dimensions[4].height = 7
+    span(ws, 2, 2, 12, "报价汇总", color=INK, bottom=GOLD, bold=True, size=16)
+    if REVIEW in ws.parent.sheetnames:
+        link(span(ws, 3, 2, 2, "按图框分组复核"), REVIEW, "A1")
+    else:
+        span(ws, 3, 2, 2, SUMMARY, color=MUTED)
+    link(span(ws, 3, 3, 4, "批量填单价", align="center"), RATES, "A1")
+    link(span(ws, 3, 5, 8, "查看报价与单价", align="center"), QUOTE, "A1")
+    link(span(ws, 3, 10, 12, "筛选明细与复核原因", align="right"), LEDGER, "A1")
+    first, last = HEAD_ROW + 1, HEAD_ROW + len(lines)
+
+    def col(letter):
+        return f"'{LEDGER}'!${letter}${first}:${letter}${last}"
+
+    ws.row_dimensions[5].height, ws.row_dimensions[6].height = 23, 34
+    for a, b, label, formula, fmt, bg, color in [
+        (2, 3, "本次报价（元）", f"='{QUOTE}'!K{grand}", CNY, INK, PAPER),
+        (4, 5, "已计价行", f"=COUNT({col('N')})", COUNT, MIST, INK),
+        (6, 8, "计入但未计价", f'=COUNTIF({col("O")},"计入")-D6', COUNT, MINT, INK),
+        (9, 10, "待核行", f'=COUNTIF({col("O")},"待核")', COUNT, MIST, INK),
+        (11, 12, "排除行", f'=COUNTIF({col("O")},"排除")', COUNT, MINT, INK),
+    ]:
+        span(ws, 5, a, b, label, bg=bg, color=color, align="center")
+        span(
+            ws, 6, a, b, formula, formula=True, fmt=fmt, color=color, bg=bg, align="center", bold=True, size=13
+        )
+    for address in ("F6:H6", "I6:J6"):
+        ws.conditional_formatting.add(
+            address,
+            FormulaRule(formula=[address[:2] + ">0"], fill=fill(WARN), font=Font(color=AMBER, bold=True)),
+        )
+    ws.row_dimensions[7].height = 12
+    ws.row_dimensions[8].height = 25
+    span(ws, 8, 2, 8, "构件分类", bg=MINT, color=INK, bold=True, indent=1)
+    span(ws, 8, 10, 12, "费用明细（元）", bg=MINT, color=INK, bold=True, indent=1)
+    ws.row_dimensions[9].height = 30
+    for c, label in enumerate(
+        ("构件大类", "全部行", "计入行", "待核行", "面积（㎡）", "套数", "金额（元）"), 2
+    ):
+        put(ws, 9, c, label, bg=INK, color=PAPER, bold=True, align="center", separator=PAPER)
+    categories = sorted({line.category for line in lines})
+    for r, category in enumerate(categories, 10):
+        ws.row_dimensions[r].height = 24
+        bg = MIST if r % 2 else PAPER
+        put(ws, r, 2, category, bg=bg, color=INK)
+        group = f"{col('C')},$B{r}"
+        selected = f'{group},{col("O")},"计入"'
+        for c, (formula, fmt) in enumerate(
+            [
+                (f"=COUNTIF({group})", COUNT),
+                (f"=COUNTIFS({selected})", COUNT),
+                (f'=COUNTIFS({group},{col("O")},"待核")', COUNT),
+                (f'=SUMIFS({col("K")},{selected},{col("L")},"平方")', AREA),
+                (f'=SUMIFS({col("K")},{selected},{col("L")},"套")', COUNT),
+                (
+                    f'=IF(D{r}=0,"",IF(COUNTIFS({selected},{col("N")},">=0")<D{r},"待补全",'
+                    f"SUMIFS({col('N')},{selected})))",
+                    MONEY,
+                ),
+            ],
+            3,
+        ):
+            put(ws, r, c, formula, formula=True, fmt=fmt, bg=bg, align="right")
+    total = 10 + len(categories)
+    put(ws, total, 2, "产品合计", bg=MINT, color=INK, bold=True, top=TEAL)
+    for c, letter in enumerate("CDEFGH", 3):
+        formula = f"=SUM({letter}10:{letter}{total - 1})" if c < 8 else f"='{QUOTE}'!K{grand - 6}"
+        put(
+            ws,
+            total,
+            c,
+            formula,
+            formula=True,
+            fmt=AREA if c == 6 else MONEY if c == 8 else COUNT,
+            align="right",
+            bold=True,
+            bg=MINT,
+            color=INK,
+            top=TEAL,
+        )
+    ws.row_dimensions[total].height = 26
+
+    for i, label in enumerate(
+        ("产品材料", "安装费", "运输搬运费", "补项 1", "补项 2", "附加费小计", "本次报价")
+    ):
+        r = 9 + i
+        ws.row_dimensions[r].height = max(ws.row_dimensions[r].height or 0, 24)
+        bg = INK if i == 6 else MINT if i == 5 else MIST if i % 2 else PAPER
+        color = PAPER if i == 6 else INK
+        span(ws, r, 10, 11, label, bg=bg, color=color, bold=i >= 5, indent=1)
+        put(
+            ws,
+            r,
+            12,
+            f"='{QUOTE}'!K{grand - 6 + i}",
+            formula=True,
+            fmt=MONEY,
+            bg=bg,
+            color=color,
+            bold=i >= 5,
+            align="right",
+        )
+    span(ws, 17, 10, 12, "面积、套数和金额仅含计入行。", color=MUTED, wrap=True)
+    span(ws, 18, 10, 12, "计入行缺少单价时，合计显示待补全。", color=MUTED, wrap=True)
+    for r in (17, 18):
+        ws.row_dimensions[r].height = max(24, ws.row_dimensions[r].height or 0)
+
+    top = max(20, total + 2)
+    span(ws, top, 2, 12, "各类构件的计入与待核行数", bg=MINT, color=INK, bold=True, indent=1)
+    ws.row_dimensions[top].height = 24
+    chart = BarChart()
+    chart.type = "col"
+    chart.grouping = "stacked"
+    chart.overlap = 100
+    chart.gapWidth = 70
+    chart.add_data(Reference(ws, min_col=4, max_col=5, min_row=9, max_row=total - 1), titles_from_data=True)
+    chart.set_categories(Reference(ws, min_col=2, min_row=10, max_row=total - 1))
+    for series, color, label in zip(chart.series, (TEAL, "D69B4A"), ("计入行", "待核行")):
+        series.title = SeriesLabel(v=label)
+        series.graphicalProperties.solidFill = color
+        series.graphicalProperties.line.noFill = True
+    chart.y_axis.scaling.min = 0
+    if max(sum(line.category == name for line in lines) for name in categories) <= 8:
+        chart.y_axis.majorUnit = 1
+    chart.y_axis.numFmt = "0"
+    chart.y_axis.majorGridlines.spPr = GraphicalProperties()
+    chart.y_axis.majorGridlines.spPr.line.solidFill = "E7EFEC"
+    chart.x_axis.majorGridlines = None
+    chart.legend.position = "t"
+    chart.graphical_properties = GraphicalProperties()
+    chart.graphical_properties.line.noFill = True
+    chart.anchor = TwoCellAnchor(_from=AnchorMarker(col=1, row=top), to=AnchorMarker(col=12, row=top + 11))
+    ws.add_chart(chart)
+    for r in range(top + 1, top + 12):
+        ws.row_dimensions[r].height = 20
+    setup(ws, f"B2:L{top + 11}", one_page=True)
+
+
+# 各类独立清单的主要列置于左侧，保留原图位置以便回查。
+REPORT_VIEWS = [
+    (
+        "index",
+        "图纸目录",
+        "按图纸序号排列，保留原图号和图幅。",
+        {"序号": 11, "图号": 16, "图名": 38, "图幅": 12, "比例": 14, "布局": 13, "图层": 22, "文字Handle": 18},
+    ),
+    (
+        "materials",
+        "材料表",
+        "规格与使用部位从同一行文字识别，空白项请回图核对。",
+        {
+            "材料编号": 15,
+            "材料名称": 25,
+            "规格": 22,
+            "使用部位/说明": 39,
+            "等级": 12,
+            "布局": 12,
+            "图层": 20,
+            "文字Handle": 18,
+        },
+    ),
+    (
+        "issues",
+        "核查清单",
+        "先核对冲突和漏解析，再核对数量与工艺。可按级别、编号或布局筛选。",
+        {
+            "级别": 23,
+            "问题类型": 25,
+            "对象/编号": 20,
+            "详细说明": 52,
+            "原始内容": 43,
+            "布局": 13,
+            "关联图框Handle": 21,
+            "中心X": 16,
+            "中心Y": 16,
+            "来源表": 24,
+        },
+    ),
+    (
+        "outside",
+        "框外候选",
+        "这些尺寸没有匹配到图框，未计入报价。请按布局、图层和文字句柄核对。",
+        {
+            "部件编号": 17,
+            "部件名称": 26,
+            "长(mm)": 12,
+            "宽(mm)": 12,
+            "厚(mm)": 12,
+            "数量": 11,
+            "原始行": 40,
+            "备注/工艺": 34,
+            "布局": 13,
+            "文字图层": 19,
+            "文字Handle": 19,
+            "图框中心X": 15,
+            "图框中心Y": 15,
+        },
+    ),
+    (
+        "parts",
+        "部件加工",
+        "长度单位为毫米。近邻匹配的备注需要回图确认。",
+        {
+            "下单日期": 16,
+            "短边(mm)": 15,
+            "长边(mm)": 15,
+            "数量": 11,
+            "备注/文字": 40,
+            "工艺标签": 24,
+            "备注来源": 22,
+            "所属图号/标题": 23,
+            "是否含拆单公式": 19,
+            "布局": 13,
+            "轮廓位置": 15,
+            "所属图框Handle": 20,
+            "示例Handle(最多5个)": 33,
+            "示例中心X": 16,
+            "示例中心Y": 16,
+        },
+    ),
+    (
+        "blocks",
+        "材料与索引",
+        "数量是图块的标注次数，不能直接当作采购用量。",
+        {
+            "类别": 19,
+            "编码/索引": 18,
+            "名称/值": 44,
+            "数量": 11,
+            "布局": 13,
+            "出现图层": 32,
+            "图块名": 27,
+            "比例/附加信息": 24,
+        },
+    ),
+    (
+        "references",
+        "设备尺寸参考",
+        "宽、深、高为设备或家具的外形标注，未计入板件报价。",
+        {"原始标注": 44, "布局": 15, "图层": 28, "文字Handle": 18, "X": 16, "Y": 16},
+    ),
+    (
+        "texts",
+        "图纸文字",
+        "未检测到可用的拆单表。以下文字保留原始坐标，可按布局和图层查找。",
+        {"文字内容": 64, "布局": 15, "图层": 28, "来源": 14, "文字Handle": 20, "X": 16, "Y": 16},
+    ),
+]
+NUMERIC_FIELDS = {
+    "数量",
+    "长(mm)",
+    "宽(mm)",
+    "厚(mm)",
+    "长边(mm)",
+    "短边(mm)",
+    "中心X",
+    "中心Y",
+    "X",
+    "Y",
+    "图框中心X",
+    "图框中心Y",
+    "示例中心X",
+    "示例中心Y",
 }
 
 
-def s_val(val) -> str:
-    if pd.isna(val):
-        return ""
-    return str(val).strip()
+def write_native_table(wb, table, index, source):
+    """通用表保留原列次序和文本编号，不把表格的内容当作工作簿公式执行。"""
+    title = f"原生表 {index:02d}"
+    ws = wb.create_sheet(title)
+    rows = table.rows
+    ncols = len(rows[0])
+    subtitle = (
+        f"{source.name}    布局 {table.layout}    图层 {table.anchor.layer}    句柄 {table.anchor.handle}"
+    )
+    if ncols > 1 and len(rows) > 1 and sum(bool(v) for v in rows[0]) == 1:
+        title += "    " + next(v for v in rows[0] if v)
+        rows = rows[1:]
+    # 只有文字表头才提升为筛选标题。无表头或首行为数据时，所有行都留在正文。
+    header = rows[0]
+    if (
+        len(rows) > 1
+        and all(header)
+        and len(set(header)) == ncols
+        and all(re.search(r"[A-Za-z\u4e00-\u9fff]", val) and not re.search(r"\d", val) for val in header)
+    ):
+        rows = rows[1:]
+    else:
+        header = [f"列 {c + 1}" for c in range(ncols)]
+    sizes = [
+        min(
+            46,
+            max(14, 54 / ncols, display_width(header[c]) + 6, max(display_width(row[c]) for row in rows) + 4),
+        )
+        for c in range(ncols)
+    ]
+    table_header(ws, title, subtitle, header, sizes, count=len(rows))
+    ws.row_dimensions[1].height = max(36, height_for(title, sum(sizes[:-2] or sizes) * 0.6))
+    for i, row in enumerate(rows, HEAD_ROW + 1):
+        ws.row_dimensions[i].height = max(height_for(val, width) for val, width in zip(row, sizes))
+        for c, val in enumerate(row, 1):
+            numeric = bool(
+                re.fullmatch(r"-?(?:0|[1-9]\d*)(?:\.\d+)?", val)
+                and len(val) < 16
+                and not re.search(r"编号|序号|图号|编码|代号|电话|code|\bid\b", header[c - 1], re.I)
+            )
+            value = number(val) if numeric else val
+            put(
+                ws,
+                i,
+                c,
+                value,
+                bg=MIST if i % 2 == 0 else PAPER,
+                color=INK if c == 1 else TEXT,
+                align="right" if numeric else "left",
+                fmt=numeric_format(value),
+                wrap=True,
+            )
 
 
-def to_num_or_none(val):
-    if pd.isna(val):
-        return None
+def write_reports(wb, tables, source):
+    for index, table in enumerate(tables.native_tables, 1):
+        write_native_table(wb, table, index, source)
+    for key, title, subtitle, columns in REPORT_VIEWS:
+        rows = getattr(tables, key)
+        if key == "materials":
+            rows = sorted(rows, key=lambda item: item["材料编号"])
+        if not rows:
+            continue
+        ws = wb.create_sheet(title)
+        if key == "issues":
+            ws.sheet_properties.tabColor = GOLD
+        labels = [k.replace("图框中心", "标注") if key == "outside" else k for k in columns]
+        table_header(
+            ws, title, f"{subtitle}    来源文件  {source.name}", labels, list(columns.values()), count=len(rows)
+        )
+        for i, item in enumerate(rows):
+            row = HEAD_ROW + 1 + i
+            height = 25
+            for c, (field, width) in enumerate(columns.items(), 1):
+                val = item.get(field, "")
+                if field == "下单日期":
+                    val = date_value(val)
+                elif field in NUMERIC_FIELDS:
+                    val = number(val)
+                bg = MIST if i % 2 else PAPER
+                fg = INK if c == 1 else TEXT
+                if field == "级别":
+                    if val.startswith("高"):
+                        bg, fg = ERROR, RED
+                    elif val.startswith("中"):
+                        bg, fg = WARN, AMBER
+                align = (
+                    "right"
+                    if field in NUMERIC_FIELDS
+                    else "center"
+                    if field in {"序号", "图幅", "比例", "等级", "下单日期", "布局"}
+                    else "left"
+                )
+                put(
+                    ws,
+                    row,
+                    c,
+                    val,
+                    fmt=numeric_format(val),
+                    bold=c == 1,
+                    color=fg,
+                    bg=bg,
+                    wrap=True,
+                    align=align,
+                )
+                height = max(height, height_for(val, width))
+            ws.row_dimensions[row].height = height
+
+
+def save_workbook(wb, path: Path):
+    # 如果目标正在 Excel 中打开，保留已有文件。
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=path.parent, suffix=".xlsx", delete=False) as handle:
+        temp = Path(handle.name)
     try:
-        fv = float(val)
-        return int(fv) if fv.is_integer() else fv
-    except Exception:
-        return s_val(val) or None
+        wb.save(temp)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
-def get_prefix_label(code: str) -> str:
-    if not code:
-        return "无编号组件"
-    m = re.match(r"^[A-Za-z]+", code)
-    if not m:
-        return "其他"
-    return PREFIX_MAP.get(m.group(0).upper(), "其他")
+def create_workbook(source: Path, rows: list[dict], path: Path, *, tables=None):
+    lines = prepare_lines(rows)
+    wb = Workbook()
+    wb.remove(wb.active)
+    if lines:
+        cfg, logo = load_config(source.resolve().parent)
+        quote, summary, ledger = [wb.create_sheet(name) for name in (QUOTE, SUMMARY, LEDGER)]
+        last = DATA_START + len(lines) - 1
+        category_rows = write_rates(wb.create_sheet(RATES), lines)
+        group_actions = write_review(wb, lines, DATA_START, QUOTE)
+        write_lines(quote, lines, last, category_rows, group_actions)
+        grand = write_totals(quote, cfg, last)
+        write_heading(quote, cfg, logo, source, lines, last, grand)
+        write_ledger(ledger, lines, source)
+        write_summary(summary, lines, grand)
+    if tables is not None:
+        write_reports(wb, tables, source)
+    if not wb.worksheets:
+        raise ValueError("没有可以写入的记录")
+    wb.calculation.calcMode = "auto"
+    wb.calculation.fullCalcOnLoad = True
+    wb.active = 0
+    save_workbook(wb, path)
+    print(f"[完成] {path}（{len(wb.worksheets)} 张工作表）")
+    return path
 
 
-def guess_client_name(csv_path: Path, df: pd.DataFrame) -> str:
-    if "客户姓名" in df.columns:
-        names = [s_val(x) for x in df["客户姓名"].dropna().unique() if s_val(x)]
-        if names:
-            return names[0]
-    m = re.search(r"20\d{6}([^_]+?)图纸", csv_path.stem)
-    if m:
-        return m.group(1)
-    return "待填写"
+def quote_name(path: Path):
+    stem = re.sub(r"_(?:1_最新定稿下料表|2_全量下料明细_含历史|1_拆单下料表)$", "", path.stem)
+    return stem + "_定制产品报价表.xlsx"
 
 
 def convert_csv_to_xlsx(csv_path: Path, out_path: Path | None = None) -> Path | None:
-    df = pd.read_csv(csv_path)
-    required = ["部件名称", "长(mm)", "宽(mm)", "厚(mm)", "数量"]
-    missing = [c for c in required if c not in df.columns]
-    if missing:
-        raise ValueError(f"CSV 缺少必需列: {missing}，请传入 export_factory_csv.py 生成的下料表 CSV")
-
-    if df.empty:
-        print(f"[跳过] 无数据行（空表）: {csv_path.name}")
+    rows = read_csv(csv_path)
+    if not rows:
+        print(f"[跳过] 无数据行（空表） {csv_path.name}")
         return None
-
-    if out_path is None:
-        base_name = re.sub(r"_1_最新定稿下料表|_2_全量下料明细_含历史|_1_拆单下料表", "", csv_path.stem)
-        out_path = csv_path.with_name(f"{base_name}_定制产品报价表.xlsx")
-
-    # 决定分组键：有编号按「部件编号」；无编号按「图框ID」
-    def make_group_key(row) -> tuple[int, str]:
-        code = s_val(row.get("部件编号", ""))
-        fid = s_val(row.get("图框ID", ""))
-        if code:
-            return (0, code)
-        return (1, f"无编号-{fid or '未分组'}")
-
-    work = df.copy()
-    work["_gkey_tuple"] = work.apply(make_group_key, axis=1)
-    work["_sort_ord"] = work["_gkey_tuple"].apply(lambda x: x[0])
-    work["_gkey"] = work["_gkey_tuple"].apply(lambda x: x[1])
-    work["_date_str"] = work["下单日期"].apply(lambda x: s_val(x).replace(".0", "")) if "下单日期" in work.columns else ""
-    work = work.sort_values(["_sort_ord", "_gkey", "_date_str"]).reset_index(drop=True)
-
-    client_name = guess_client_name(csv_path, work)
-    wb = openpyxl.Workbook()
-
-    # ---------------- Sheet 1: 报价表（打印版） ----------------
-    ws1 = wb.active
-    ws1.title = "报价表（打印版）"
-    col_widths = {
-        "A": 5.8, "B": 31.0, "C": 18.0, "D": 10.5, "E": 10.5, "F": 8.5,
-        "G": 7.0, "H": 10.5, "I": 6.5, "J": 10.5, "K": 11.5, "L": 12.5, "M": 26.0,
-    }
-    for cl, w in col_widths.items():
-        ws1.column_dimensions[cl].width = w
-
-    ws1.row_dimensions[1].height = 24
-    ws1.row_dimensions[2].height = 22
-    ws1.row_dimensions[3].height = 18
-    ws1.merge_cells("A1:B3")
-    ws1.merge_cells("C1:K2")
-    ws1.merge_cells("L1:M2")
-    ws1.merge_cells("C3:K3")
-    ws1.merge_cells("L3:M3")
-    for rr in range(1, 4):
-        for cc in range(1, 14):
-            ws1.cell(rr, cc).fill = fill_white
-            if rr == 3:
-                ws1.cell(rr, cc).border = Border(bottom=Side(style="medium", color="C6A27B"))
-
-    ws1["C1"].value = QUOTE_TITLE
-    ws1["C1"].font = font_title
-    ws1["C1"].alignment = al_c
-    ws1["C3"].value = f"来源文件：{csv_path.name}（蓝色格子填写单价后自动计算金额）"
-    ws1["C3"].font = font_muted
-    ws1["C3"].alignment = al_c
-    ws1["L1"].value = "报价状态：草稿待确认"
-    ws1["L1"].font = Font(name=FONT_NAME, size=9.5, bold=True, color=C_AMBER_TXT)
-    ws1["L1"].fill = fill_amber
-    ws1["L1"].alignment = al_c
-    ws1["L3"].value = "总【 打印自动 】页，第【 自动 】页"
-    ws1["L3"].font = font_muted
-    ws1["L3"].alignment = al_c
-
-    base_dir = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
-    logo_path = base_dir / LOGO_FILENAME
-    if not logo_path.exists():
-        logo_path = csv_path.resolve().parent / LOGO_FILENAME
-    if logo_path.exists():
-        try:
-            logo = XLImage(str(logo_path))
-            logo.height = 76
-            logo.width = int(76 * 1.046)
-            ws1.add_image(logo, "B1")
-        except Exception:
-            ws1["A1"].value = BRAND_FALLBACK_TEXT
-            ws1["A1"].font = Font(name=FONT_NAME, size=13, bold=True, color="B89166")
-            ws1["A1"].alignment = al_c
-    else:
-        ws1["A1"].value = BRAND_FALLBACK_TEXT
-        ws1["A1"].font = Font(name=FONT_NAME, size=13, bold=True, color="B89166")
-        ws1["A1"].alignment = al_c
-
-    # Info Box
-    for rr in (4, 5, 6):
-        ws1.row_dimensions[rr].height = 21
-    ws1.merge_cells("A4:A6")
-    ws1["A4"].value = "客户\n信息"
-    ws1["A4"].font = font_subhdr
-    ws1["A4"].fill = fill_sub
-    ws1["A4"].alignment = al_c
-    ws1.merge_cells("B4:G4"); ws1["B4"].value = f"客户名称：{client_name}（联系人待填）"
-    ws1.merge_cells("B5:G5"); ws1["B5"].value = "联系电话：待填写"
-    ws1.merge_cells("B6:G6"); ws1["B6"].value = "安装地址：待填写"
-    for rr in (4, 5, 6):
-        ws1.cell(rr, 2).font = font_amber
-        ws1.cell(rr, 2).alignment = al_l
-        for cc in range(2, 8):
-            ws1.cell(rr, cc).fill = fill_amber
-
-    ws1.merge_cells("H4:H6")
-    ws1["H4"].value = "工厂\n信息"
-    ws1["H4"].font = font_subhdr
-    ws1["H4"].fill = fill_sub
-    ws1["H4"].alignment = al_c
-    ws1.merge_cells("I4:M4"); ws1["I4"].value = FACTORY_NAME
-    ws1.merge_cells("I5:M5"); ws1["I5"].value = FACTORY_PHONE_BOSS
-    ws1.merge_cells("I6:M6"); ws1["I6"].value = FACTORY_ADDR
-    for rr in (4, 5, 6):
-        ws1.cell(rr, 9).font = Font(name=FONT_NAME, size=9.5, bold=(rr == 4), color=C_TEXT)
-        ws1.cell(rr, 9).alignment = al_l
-        for cc in range(9, 14):
-            ws1.cell(rr, cc).fill = fill_band
-    for rr in (4, 5, 6):
-        for cc in range(1, 14):
-            ws1.cell(rr, cc).border = border_box
-
-    ws1.row_dimensions[7].height = 22
-    ws1.merge_cells("A7:M7")
-    ws1["A7"].value = CRAFT_TEXT
-    ws1["A7"].font = font_subhdr
-    ws1["A7"].alignment = al_c
-    for cc in range(1, 14):
-        ws1.cell(7, cc).fill = fill_sub
-        ws1.cell(7, cc).border = border_box
-
-    ws1.row_dimensions[8].height = 21
-    ws1.row_dimensions[9].height = 20
-    for rng_s, lbl in [
-        ("A8:A9", "序号"), ("B8:B9", "产品名称"), ("C8:C9", "分类"), ("D8:F8", "规格尺寸 (mm)"),
-        ("G8:G9", "件数"), ("H8:H9", "数量"), ("I8:I9", "单位"), ("J8:J9", "单价\n(手填)"),
-        ("K8:K9", "金额合计"), ("L8:L9", "编号总报价"), ("M8:M9", "备注 / 状态"),
-    ]:
-        ws1.merge_cells(rng_s)
-        ws1[rng_s.split(":")[0]].value = lbl
-    ws1["D9"].value = "长"
-    ws1["E9"].value = "宽"
-    ws1["F9"].value = "厚"
-    for rr in (8, 9):
-        for cc in range(1, 14):
-            c = ws1.cell(rr, cc)
-            c.fill = fill_dark
-            c.font = font_hdr
-            c.alignment = al_c
-            c.border = border_hdr if rr == 8 else border_subhdr
-
-    DATA_START = 10
-    cur_r = DATA_START
-    flat_rows = []
-    group_items = list(work.groupby(["_sort_ord", "_gkey"], sort=False))
-
-    for g_idx, ((_ord, gkey), grp) in enumerate(group_items):
-        grp = grp.reset_index(drop=True)
-        r0 = cur_r
-        r1 = cur_r + len(grp) - 1
-        code = s_val(grp.loc[0, "部件编号"]) if "部件编号" in grp.columns else ""
-        first_name = s_val(grp.loc[0, "部件名称"])
-        if code:
-            display_name = f"{code} {first_name}" if len(grp) == 1 else f"{code} 组件"
-            if len(grp) > 1 and first_name:
-                # 尝试去掉「/ 弧板」之类子件后缀保留主名
-                base_n = first_name.split(" / ")[0]
-                if len(base_n) <= 14:
-                    display_name = f"{code} {base_n}"
-        else:
-            dt = s_val(grp.loc[0, "_date_str"])
-            display_name = f"{gkey}" + (f" ({dt})" if dt else "")
-
-        grp_fill = fill_white if g_idx % 2 == 0 else fill_band
-        pref_lbl = get_prefix_label(code)
-
-        for offset, row in grp.iterrows():
-            dr = r0 + offset
-            L = to_num_or_none(row.get("长(mm)"))
-            W = to_num_or_none(row.get("宽(mm)"))
-            T = to_num_or_none(row.get("厚(mm)"))
-            qty_cnt = to_num_or_none(row.get("数量"))
-            item_type = s_val(row.get("类别", "板件/线条"))
-            ver_status = s_val(row.get("版本状态", ""))
-            dup_group = s_val(row.get("重复组/核查组", ""))
-            dedup_tip = s_val(row.get("去重建议", ""))
-            proc_note = s_val(row.get("备注/工艺", ""))
-            dt_str = s_val(row.get("_date_str", ""))
-            flag_str = s_val(row.get("疑似待复核/提示", ""))
-
-            is_cabinet = (item_type == "疑似整柜外廓")
-            is_warn = any(
-                k in (ver_status + dedup_tip + flag_str)
-                for k in ("冲突", "待核", "疑重复", "复尺", "预长", "待定", "待确定", "错字", "同名")
-            )
-
-            unit = "套" if is_cabinet else "平方"
-            if is_cabinet:
-                row_status = "整柜按套"
-                rf = fill_sage
-            elif "冲突" in ver_status or "待核" in ver_status or "疑重复" in dedup_tip:
-                row_status = "冲突/重复待核"
-                rf = fill_amber
-            elif flag_str:
-                row_status = "含复尺/提示"
-                rf = fill_amber
-            else:
-                row_status = "正常可报价(平方)"
-                rf = grp_fill
-
-            remarks = []
-            if dt_str:
-                remarks.append(dt_str)
-            if dup_group:
-                remarks.append(dup_group)
-            if "重复" in dedup_tip or "冲突" in ver_status or "同名" in ver_status:
-                remarks.append(dedup_tip or ver_status)
-            if flag_str:
-                remarks.append(flag_str)
-            if proc_note:
-                remarks.append(proc_note[:30] + ("…" if len(proc_note) > 30 else ""))
-            remark_str = " | ".join(remarks)
-
-            ws1.cell(dr, 1, offset + 1)
-            if offset == 0:
-                ws1.cell(dr, 2, display_name)
-            ws1.cell(dr, 3, s_val(row.get("部件名称", "")))
-            ws1.cell(dr, 4, L)
-            ws1.cell(dr, 5, W)
-            ws1.cell(dr, 6, T)
-            ws1.cell(dr, 7, qty_cnt)
-            if unit == "平方":
-                ws1.cell(
-                    dr, 8,
-                    f'=IF(OR(D{dr}="",E{dr}="",G{dr}="",NOT(ISNUMBER(D{dr})),NOT(ISNUMBER(E{dr})),NOT(ISNUMBER(G{dr}))),"",D{dr}*E{dr}*G{dr}/1000000)',
-                )
-            else:
-                ws1.cell(dr, 8, f'=IF(ISNUMBER(G{dr}),G{dr},"")')
-            ws1.cell(dr, 9, unit)
-            ws1.cell(dr, 10, None)
-            ws1.cell(dr, 11, f'=IF(OR(H{dr}="",J{dr}=""),"",ROUND(H{dr}*J{dr},2))')
-            if offset == 0:
-                ws1.cell(dr, 12, f'=IF(COUNT(K{r0}:K{r1})=0,"",SUM(K{r0}:K{r1}))')
-            ws1.cell(dr, 13, remark_str)
-
-            ws1.row_dimensions[dr].height = 20 if len(remark_str) < 28 else 26
-            for cc in range(1, 14):
-                cell = ws1.cell(dr, cc)
-                cell.border = Border(left=thin, right=thin, top=thin_dk if offset == 0 else thin, bottom=thin)
-                cell.fill = rf
-                cell.font = font_amber if (is_warn and cc in (1, 13)) else font_body
-                cell.alignment = al_c if cc in (1, 9) else (al_l if cc in (2, 3, 13) else al_r)
-            for dc in (4, 5, 6, 7):
-                if isinstance(ws1.cell(dr, dc).value, (int, float)):
-                    ws1.cell(dr, dc).number_format = "#,##0.##"
-            ws1.cell(dr, 8).number_format = "0.000" if unit == "平方" else "#,##0"
-            ws1.cell(dr, 10).number_format = "#,##0.00"
-            ws1.cell(dr, 10).fill = fill_input
-            ws1.cell(dr, 10).font = font_input
-            ws1.cell(dr, 11).number_format = "#,##0.00"
-            if offset == 0:
-                ws1.cell(dr, 12).number_format = "#,##0.00"
-            ws1.cell(dr, 13).font = font_amber if is_warn else font_muted
-
-            flat_rows.append({
-                "tab1_row": dr,
-                "prefix_label": pref_lbl,
-                "code": code,
-                "bname": display_name,
-                "cat": s_val(row.get("部件名称", "")),
-                "L": L, "W": W, "T": T, "pieces": qty_cnt, "unit": unit,
-                "status": row_status, "date": dt_str, "remark": remark_str,
-            })
-
-        if r1 > r0:
-            ws1.merge_cells(start_row=r0, start_column=2, end_row=r1, end_column=2)
-            ws1.merge_cells(start_row=r0, start_column=12, end_row=r1, end_column=12)
-            ws1.cell(r0, 2).fill = grp_fill
-            ws1.cell(r0, 12).fill = grp_fill
-            ws1.cell(r0, 2).alignment = al_l
-            ws1.cell(r0, 12).alignment = al_r
-            for rr_m in range(r0, r1 + 1):
-                ws1.cell(rr_m, 2).border = Border(left=thin, right=thin, top=thin_dk if rr_m == r0 else thin, bottom=thin)
-                ws1.cell(rr_m, 12).border = Border(left=thin, right=thin, top=thin_dk if rr_m == r0 else thin, bottom=thin)
-        ws1.cell(r0, 2).font = font_bold if pref_lbl.startswith("G") else font_body
-        ws1.cell(r0, 12).font = font_bold
-        cur_r = r1 + 1
-
-    DATA_END = cur_r - 1
-    if DATA_END >= DATA_START:
-        dv_unit = DataValidation(type="list", formula1='"平方,件,套,个,米,项,车"', allow_blank=True)
-        ws1.add_data_validation(dv_unit)
-        dv_unit.add(f"I{DATA_START}:I{DATA_END}")
-
-    # Footer Summary Rows
-    fr_sub = cur_r
-    ws1.row_dimensions[fr_sub].height = 24
-    ws1.merge_cells(f"A{fr_sub}:G{fr_sub}")
-    ws1.cell(fr_sub, 1, f"产品材料小计（共 {len(group_items)} 组，左侧H列为平方合计）").font = font_bold
-    ws1.cell(fr_sub, 1).alignment = al_r
-    ws1.cell(fr_sub, 8, f'=SUMIF(I{DATA_START}:I{DATA_END},"平方",H{DATA_START}:H{DATA_END})').number_format = "0.000"
-    ws1.cell(fr_sub, 8).font = font_bold; ws1.cell(fr_sub, 8).alignment = al_r
-    ws1.cell(fr_sub, 9, "平方").alignment = al_c; ws1.cell(fr_sub, 9).font = font_bold
-    ws1.cell(fr_sub, 11, f"=SUM(K{DATA_START}:K{DATA_END})").number_format = "#,##0.00"
-    ws1.cell(fr_sub, 11).font = font_bold; ws1.cell(fr_sub, 11).alignment = al_r
-    ws1.cell(fr_sub, 12, f"=K{fr_sub}").number_format = "#,##0.00"
-    ws1.cell(fr_sub, 12).font = font_bold; ws1.cell(fr_sub, 12).alignment = al_r
-    ws1.cell(fr_sub, 13, "含待核行，下单前请筛选").font = font_muted; ws1.cell(fr_sub, 13).alignment = al_l
-    for cc in range(1, 14):
-        ws1.cell(fr_sub, cc).fill = fill_taupe
-        ws1.cell(fr_sub, cc).border = border_box
-
-    fees = [
-        ("安装费", "按平方计（可改）", f"=H{fr_sub}", "平方", "参考模板：200元/㎡"),
-        ("运输搬运费", "整车搬运", 1, "车", "参考模板：1200元/车"),
-        ("补项 1", "补运费 / 门套调整", None, "项", "按需填写"),
-        ("补项 2", "补灯带 / 导轨差价", None, "项", "按需填写"),
-    ]
-    fee_start = fr_sub + 1
-    for i, (nm, ct, qt, un, nt) in enumerate(fees):
-        er = fee_start + i
-        ws1.row_dimensions[er].height = 21
-        ws1.cell(er, 1, i + 1).alignment = al_c
-        ws1.cell(er, 2, nm).alignment = al_l; ws1.cell(er, 2).font = font_bold
-        ws1.cell(er, 3, ct).alignment = al_l
-        ws1.cell(er, 8, qt).number_format = "0.000" if un == "平方" else "#,##0.###"
-        ws1.cell(er, 8).alignment = al_r
-        ws1.cell(er, 9, un).alignment = al_c
-        ws1.cell(er, 10, None).number_format = "#,##0.00"
-        ws1.cell(er, 11, f'=IF(OR(H{er}="",J{er}=""),"",ROUND(H{er}*J{er},2))').number_format = "#,##0.00"
-        ws1.cell(er, 11).alignment = al_r
-        ws1.cell(er, 13, nt).alignment = al_l
-        for cc in range(1, 14):
-            ws1.cell(er, cc).fill = fill_white if i % 2 == 0 else fill_band
-            ws1.cell(er, cc).border = border_cell
-            if cc not in (2, 10, 13):
-                ws1.cell(er, cc).font = font_body
-        ws1.cell(er, 10).fill = fill_input; ws1.cell(er, 10).font = font_input
-        ws1.cell(er, 13).font = font_muted
-    fee_end = fee_start + len(fees) - 1
-
-    hw_r = fee_end + 1
-    ws1.merge_cells(f"A{hw_r}:J{hw_r}")
-    ws1.cell(hw_r, 1, HW_NOTE).font = font_body; ws1.cell(hw_r, 1).alignment = al_l
-    ws1.merge_cells(f"K{hw_r}:L{hw_r}")
-    ws1.cell(hw_r, 11, f"=SUM(K{fee_start}:K{fee_end})").number_format = "#,##0.00"
-    ws1.cell(hw_r, 11).font = font_bold; ws1.cell(hw_r, 11).alignment = al_r
-    ws1.cell(hw_r, 13, "安装/运输/补项小计").font = font_muted; ws1.cell(hw_r, 13).alignment = al_l
-    for cc in range(1, 14):
-        ws1.cell(hw_r, cc).fill = fill_sub; ws1.cell(hw_r, cc).border = border_box
-
-    mat_r = hw_r + 1
-    ws1.merge_cells(f"A{mat_r}:M{mat_r}")
-    ws1.cell(mat_r, 1, MAT_NOTE).font = font_body; ws1.cell(mat_r, 1).alignment = al_l
-    for cc in range(1, 14):
-        ws1.cell(mat_r, cc).fill = fill_white; ws1.cell(mat_r, cc).border = border_box
-
-    gt_r = mat_r + 1
-    ws1.row_dimensions[gt_r].height = 28
-    ws1.merge_cells(f"A{gt_r}:J{gt_r}")
-    ws1.cell(gt_r, 1, "报价总金额（人民币 元，含产品材料 + 安装 + 运输 + 补项）").font = font_total
-    ws1.cell(gt_r, 1).alignment = al_r
-    ws1.merge_cells(f"K{gt_r}:L{gt_r}")
-    ws1.cell(gt_r, 11, f"=K{fr_sub}+K{hw_r}").number_format = "¥#,##0.00"
-    ws1.cell(gt_r, 11).font = Font(name=FONT_NAME, size=12, bold=True, color=C_DARK)
-    ws1.cell(gt_r, 11).alignment = al_r
-    ws1.cell(gt_r, 13, "单价填完后自动汇总").font = font_muted; ws1.cell(gt_r, 13).alignment = al_c
-    for cc in range(1, 14):
-        ws1.cell(gt_r, cc).fill = fill_taupe; ws1.cell(gt_r, cc).border = border_total
-
-    pt_r = gt_r + 1
-    ws1.row_dimensions[pt_r].height = 42
-    ws1.merge_cells(f"A{pt_r}:M{pt_r}")
-    ws1.cell(pt_r, 1, PAY_TERMS).font = font_body; ws1.cell(pt_r, 1).alignment = al_l
-    for cc in range(1, 14):
-        ws1.cell(pt_r, cc).fill = fill_band; ws1.cell(pt_r, cc).border = border_box
-
-    for bi, (blbl, bval) in enumerate([("开户银行：", BANK_NAME), ("开户账号：", BANK_ACCT), ("开户名称：", BANK_HOLDER)]):
-        br = pt_r + 1 + bi
-        ws1.row_dimensions[br].height = 20
-        ws1.merge_cells(f"A{br}:B{br}"); ws1.merge_cells(f"C{br}:M{br}")
-        ws1.cell(br, 1, blbl).font = font_bold; ws1.cell(br, 1).alignment = al_r
-        ws1.cell(br, 3, bval).font = Font(name=FONT_NAME, size=10, bold=(bi == 1), color=C_DARK)
-        ws1.cell(br, 3).alignment = al_l
-        for cc in range(1, 14):
-            ws1.cell(br, cc).fill = fill_white; ws1.cell(br, cc).border = border_box
-
-    ws1.freeze_panes = "A10"
-    ws1.page_setup.orientation = ws1.ORIENTATION_LANDSCAPE
-    ws1.page_setup.paperSize = ws1.PAPERSIZE_A4
-    ws1.sheet_properties.pageSetUpPr.fitToPage = True
-    ws1.page_setup.fitToWidth = 1
-    ws1.page_setup.fitToHeight = 0
-    ws1.print_title_rows = "8:9"
-    ws1.oddFooter.right.text = "总 &N 页，第 &P 页"
-
-    # ---------------- Sheet 2: 汇总与看板 ----------------
-    ws2 = wb.create_sheet("汇总与看板")
-    ws2.views.sheetView[0].showGridLines = False
-    for cl, w in {"A": 2.5, "B": 18, "C": 12, "D": 14, "E": 14, "F": 14, "G": 14, "H": 14, "I": 14, "J": 2.5}.items():
-        ws2.column_dimensions[cl].width = w
-
-    ws2.merge_cells("B2:I2")
-    ws2.row_dimensions[2].height = 32
-    ws2["B2"].value = f"{client_name} 定制报价 — 自动汇总看板"
-    ws2["B2"].font = Font(name=FONT_NAME, size=14, bold=True, color="FFFFFF")
-    ws2["B2"].fill = fill_dark
-    ws2["B2"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
-
-    # ---------------- Sheet 3: 明细台账（可筛选） ----------------
-    ws3 = wb.create_sheet("明细台账（可筛选）")
-    h3 = ["对应报价表行", "下单日期", "构件大类", "部件编号", "产品名称", "分类", "长(mm)", "宽(mm)", "厚(mm)",
-          "件数", "数量(联动)", "单位", "单价(联动)", "金额合计(联动)", "报价状态", "备注"]
-    ws3.append(h3)
-    for cc in range(1, len(h3) + 1):
-        c = ws3.cell(1, cc); c.fill = fill_dark; c.font = font_hdr; c.alignment = al_c; c.border = border_hdr
-    for i, rec in enumerate(flat_rows, start=2):
-        tr = rec["tab1_row"]
-        ws3.cell(i, 1, tr)
-        ws3.cell(i, 2, rec["date"])
-        ws3.cell(i, 3, rec["prefix_label"])
-        ws3.cell(i, 4, rec["code"])
-        ws3.cell(i, 5, rec["bname"])
-        ws3.cell(i, 6, rec["cat"])
-        ws3.cell(i, 7, rec["L"])
-        ws3.cell(i, 8, rec["W"])
-        ws3.cell(i, 9, rec["T"])
-        ws3.cell(i, 10, rec["pieces"])
-        ws3.cell(i, 11, f"='报价表（打印版）'!H{tr}")
-        ws3.cell(i, 12, f"='报价表（打印版）'!I{tr}")
-        ws3.cell(i, 13, f"=IF('报价表（打印版）'!J{tr}=\"\",\"\",'报价表（打印版）'!J{tr})")
-        ws3.cell(i, 14, f"=IF('报价表（打印版）'!K{tr}=\"\",\"\",'报价表（打印版）'!K{tr})")
-        ws3.cell(i, 15, rec["status"])
-        ws3.cell(i, 16, rec["remark"])
-        rf = fill_amber if ("待核" in rec["status"] or "提示" in rec["status"]) else (fill_white if i % 2 == 0 else fill_band)
-        for cc in range(1, 17):
-            cell = ws3.cell(i, cc); cell.fill = rf; cell.font = font_body; cell.border = border_cell
-            cell.alignment = al_c if cc in (1, 2, 12, 15) else (al_r if cc in (7, 8, 9, 10, 11, 13, 14) else al_l)
-        ws3.cell(i, 11).number_format = "0.000"
-        ws3.cell(i, 13).number_format = "#,##0.00"
-        ws3.cell(i, 14).number_format = "#,##0.00"
-    for cl, w in {"A": 11, "B": 11, "C": 16, "D": 12, "E": 28, "F": 18, "G": 10, "H": 10, "I": 8,
-                  "J": 7, "K": 11, "L": 6, "M": 11, "N": 12, "O": 15, "P": 30}.items():
-        ws3.column_dimensions[cl].width = w
-    FLAT_END = len(flat_rows) + 1
-    ws3.freeze_panes = "A2"
-    ws3.auto_filter.ref = f"A1:P{FLAT_END}"
-
-    # Fill Sheet 2 KPI & Tables
-    kpis = [
-        (4, "B", "C", "分组数", len(group_items), '#,##0 "组"', fill_white),
-        (4, "D", "E", "明细总行数", len(flat_rows), '#,##0 "行"', fill_white),
-        (4, "F", "G", "总面积（含待核）", f"=SUMIF('报价表（打印版）'!I{DATA_START}:I{DATA_END},\"平方\",'报价表（打印版）'!H{DATA_START}:H{DATA_END})", '0.000 "㎡"', fill_white),
-        (4, "H", "I", "报价总金额（元）", f"='报价表（打印版）'!K{gt_r}", "¥#,##0.00", fill_taupe),
-    ]
-    for r_top, c1, c2, lbl, val, nf, bg in kpis:
-        ws2.row_dimensions[r_top].height = 18; ws2.row_dimensions[r_top + 1].height = 28
-        ws2.merge_cells(f"{c1}{r_top}:{c2}{r_top}"); ws2.merge_cells(f"{c1}{r_top+1}:{c2}{r_top+1}")
-        ws2[f"{c1}{r_top}"].value = lbl; ws2[f"{c1}{r_top}"].font = font_muted; ws2[f"{c1}{r_top}"].alignment = al_c
-        ws2[f"{c1}{r_top+1}"].value = val; ws2[f"{c1}{r_top+1}"].font = Font(name=FONT_NAME, size=13, bold=True, color=C_DARK)
-        ws2[f"{c1}{r_top+1}"].alignment = al_c; ws2[f"{c1}{r_top+1}"].number_format = nf
-        for rr in (r_top, r_top + 1):
-            for cc in range(openpyxl.utils.column_index_from_string(c1), openpyxl.utils.column_index_from_string(c2) + 1):
-                ws2.cell(rr, cc).fill = bg; ws2.cell(rr, cc).border = border_box
-
-    ws2.merge_cells("B7:F7"); ws2["B7"].value = "按构件大类汇总（动态联动）"; ws2["B7"].font = font_subhdr; ws2["B7"].fill = fill_sub
-    for idx, hh in enumerate(["构件大类", "行数", "可算面积(㎡)", "套数", "待核/提示行"], start=2):
-        c = ws2.cell(8, idx, hh); c.fill = fill_dark; c.font = font_hdr; c.alignment = al_c; c.border = border_hdr
-    present_prefs = sorted({r["prefix_label"] for r in flat_rows})
-    for i, pl in enumerate(present_prefs, start=9):
-        ws2.cell(i, 2, pl).alignment = al_l
-        ws2.cell(i, 3, f"=COUNTIF('明细台账（可筛选）'!C2:C{FLAT_END},B{i})").number_format = "#,##0"
-        ws2.cell(i, 4, f"=SUMIFS('明细台账（可筛选）'!K2:K{FLAT_END},'明细台账（可筛选）'!C2:C{FLAT_END},B{i},'明细台账（可筛选）'!L2:L{FLAT_END},\"平方\")").number_format = "0.000"
-        ws2.cell(i, 5, f"=SUMIFS('明细台账（可筛选）'!K2:K{FLAT_END},'明细台账（可筛选）'!C2:C{FLAT_END},B{i},'明细台账（可筛选）'!L2:L{FLAT_END},\"套\")").number_format = "#,##0"
-        ws2.cell(i, 6, f"=COUNTIFS('明细台账（可筛选）'!C2:C{FLAT_END},B{i},'明细台账（可筛选）'!O2:O{FLAT_END},\"*待核*\")+COUNTIFS('明细台账（可筛选）'!C2:C{FLAT_END},B{i},'明细台账（可筛选）'!O2:O{FLAT_END},\"*提示*\")").number_format = "#,##0"
-        for cc in range(2, 7):
-            ws2.cell(i, cc).fill = fill_white if i % 2 == 1 else fill_band
-            ws2.cell(i, cc).border = border_cell
-            ws2.cell(i, cc).font = font_body
-            if cc >= 3:
-                ws2.cell(i, cc).alignment = al_r
-
-    end_p = 8 + len(present_prefs)
-    ch = BarChart()
-    ch.type = "bar"
-    ch.title = "各构件大类面积（㎡）"
-    ch.add_data(Reference(ws2, min_col=4, min_row=8, max_row=end_p), titles_from_data=True)
-    ch.set_categories(Reference(ws2, min_col=2, min_row=9, max_row=end_p))
-    ch.series[0].graphicalProperties.solidFill = "B08962"
-    ch.legend = None
-    ch.width = 16.0
-    ch.height = 10.0
-    ws2.add_chart(ch, "G7")
-
-    wb.save(out_path)
-    print(f"[完成] 已生成: {out_path.name}（{len(group_items)} 组 / {len(flat_rows)} 行明细）")
-    return out_path
+    return create_workbook(csv_path, rows, out_path or csv_path.with_name(quote_name(csv_path)))
 
 
-def main() -> None:
-    if len(sys.argv) > 1:
-        files = [Path(a) for a in sys.argv[1:] if a.lower().endswith(".csv")]
-    else:
-        here = Path(__file__).resolve().parent
-        files = sorted(here.glob("*_1_最新定稿下料表.csv"))
-        if not files:
-            files = sorted(here.glob("*_1_拆单下料表.csv"))
+def main(argv=None) -> int:
+    from export_cli import run
 
-    if not files:
-        print("未找到 *_1_最新定稿下料表.csv。请传入 CSV 路径：")
-        print("  python csv_to_quote_xlsx.py 示例图纸_1_最新定稿下料表.csv")
-        return
-
-    for f in files:
-        if f.exists():
-            convert_csv_to_xlsx(f)
-        else:
-            print(f"[跳过] 文件不存在: {f}")
+    return run("xlsx", argv)
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

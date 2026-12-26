@@ -1,6 +1,8 @@
 # CAD 图纸与导出数据（避免上传客户图纸及报价数据）
 *.dxf
 *.dwg
+*.dwf
+*.dwfx
 *.bak
 *.csv
 *.xlsx
@@ -9,7 +11,12 @@
 
 # 本地品牌 Logo 与真实工厂/银行配置
 quote_config.json
+outputs/
+导出结果/
+*_导出*/
 *.png
+!docs/example-quote.png
+!docs/example-summary.png
 *.jpg
 *.jpeg
 
@@ -17,6 +24,8 @@ quote_config.json
 __pycache__/
 *.py[cod]
 .venv/
+.pytest_cache/
+.ruff_cache/
 venv/
 .idea/
 .vscode/

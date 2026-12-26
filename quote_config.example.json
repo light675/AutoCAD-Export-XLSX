@@ -1,15 +1,15 @@
 {
   "quote_title": "全屋定制产品报价表",
-  "factory_name": "XX木制品厂（请填写）",
-  "factory_phone_boss": "电话：待填写　　负责人：待填写",
-  "factory_addr": "地址：待填写",
-  "craft_text": "产品信息（规格：mm）　　　【　　　产品表面工艺：木蜡油（请按实际确认）　　　】",
-  "hw_note": "包含常规门铰、导轨、普通灯带，不包含其他功能五金（按实际合同调整）",
-  "mat_note": "材料与涂装工艺说明（请按实际合同填写）",
-  "pay_terms": "其他备注：定金、复尺下单、发货前付款及验收尾款条款（请按本项目实际合同确认）",
-  "bank_name": "待填写（开户银行）",
-  "bank_acct": "待填写（开户账号）",
-  "bank_holder": "待填写（开户名称）",
+  "factory_name": "",
+  "factory_phone_boss": "",
+  "factory_addr": "",
+  "craft_text": "产品规格以毫米为单位，金额以人民币元为单位。",
+  "hw_note": "",
+  "mat_note": "",
+  "pay_terms": "",
+  "bank_name": "",
+  "bank_acct": "",
+  "bank_holder": "",
   "logo_filename": "company_logo.png",
-  "brand_fallback_text": "定制品牌\nCustom Brand"
+  "brand_fallback_text": ""
 }
