@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QFileDialog,
     QMessageBox,
     QPlainTextEdit,
@@ -31,10 +32,10 @@ from .save_job import SaveJob
 from .tasks import ReaderJob
 
 
-def read_pair(before, after, settings, left, right):
+def read_pair(before, after, settings, left, right, catalog_only=False):
     first = replace(settings, worksheet=left)
     second = replace(settings, worksheet=right)
-    return compare_documents(before, after, first, after_project=second)
+    return compare_documents(before, after, first, after_project=second, catalog_only=catalog_only)
 
 
 class ComparePage(QWidget):
@@ -49,6 +50,10 @@ class ComparePage(QWidget):
         heading = layout()
         heading.addWidget(label("版本对照", "heading"))
         heading.addStretch()
+        self.catalog = QCheckBox("只比目录")
+        self.catalog.setToolTip("仅对照两份 CAD 的图纸目录、材料和设备标注。两侧均无板件时会自动切换。")
+        self.catalog.toggled.connect(self.reset)
+        heading.addWidget(self.catalog)
         self.demo = button("试用样例", self.sample, "flat", "sample")
         self.reverse = button("交换新旧", self.swap, "flat", "compare")
         self.run = button("开始对照", self.analyze, "primary", "search")
@@ -97,7 +102,7 @@ class ComparePage(QWidget):
         blank.addStretch()
         blank.addWidget(label("检查复尺前后的改动", "h2"), 0, Qt.AlignCenter)
         blurb = label(
-            "比较每块板的尺寸、件数、名称、材料和价格。重复件保留次数，不能唯一配对的明细单列。",
+            "比较每块板的尺寸、件数、材料和价格。两份 CAD 都没有板件时，自动对照图纸目录、材料和设备标注。",
             "note",
             wrap=True,
         )
@@ -159,7 +164,7 @@ class ComparePage(QWidget):
     def sample(self):
         from .examples import activate
 
-        activate(self.owner, "compare")
+        activate(self.owner, "catalog" if self.catalog.isChecked() else "compare")
 
     def reset(self, *_):
         self.data = None
@@ -171,7 +176,12 @@ class ComparePage(QWidget):
         self.save.setEnabled(False)
         self.warnings.setEnabled(False)
         self.run.setEnabled(all(path.text() for path in self.inputs))
-        self.footer.setText("原文件只读    ·    支持两张不同工作表")
+        self.footer.setToolTip("")
+        self.footer.setText(
+            "只比 DXF、DWG 的目录、材料和设备文字"
+            if self.catalog.isChecked()
+            else "原文件只读    ·    支持两张不同工作表"
+        )
         self.reverse.setEnabled(any(path.text() for path in self.inputs))
 
     def choose(self, i):
@@ -238,10 +248,12 @@ class ComparePage(QWidget):
             *(Path(p.text()) for p in self.inputs),
             project,
             *(s.text().strip() for s in self.sheets),
+            self.catalog.isChecked(),
         )
 
     def loaded(self, data):
         self.scope.setCurrentIndex(0 if data.changed else 6)
+        self.scope.model().item(7).setEnabled(not data.is_catalog)
         self.search.clear()
         self.data = data
         self.empty.hide()
@@ -259,8 +271,8 @@ class ComparePage(QWidget):
             self.rows.append(
                 [
                     row.status,
-                    part.code,
-                    part.name,
+                    part.code or ("—" if data.is_catalog else ""),
+                    part.section if data.is_catalog else part.name,
                     "、".join(row.fields),
                     brief(row, row.old),
                     brief(row, row.new),
@@ -288,6 +300,10 @@ class ComparePage(QWidget):
                 return False
             if not term:
                 return True
+            if self.data.is_catalog:
+                return (
+                    term in " ".join([*self.rows[i], detail(row, row.old), detail(row, row.new)]).casefold()
+                )
             return any(
                 term in text.casefold()
                 for text in (
@@ -311,15 +327,38 @@ class ComparePage(QWidget):
 
         indices = [i for i in range(len(self.rows)) if visible(i)]
         self.grid.set_data(
-            ["状态", "编号", "部件名称", "变动项", "旧版", "新版", "依据", "对照号"], self.rows, indices
+            [
+                "状态",
+                "编号",
+                "清单类别" if self.data.is_catalog else "部件名称",
+                "变动项",
+                "旧版",
+                "新版",
+                "依据",
+                "对照号",
+            ],
+            self.rows,
+            indices,
         )
-        for i, width in enumerate((75, 94, 135, 125, 185, 185, 255, 82)):
+        widths = (
+            (66, 74, 114, 88, 158, 158, 194, 72)
+            if self.data.is_catalog
+            else (75, 94, 135, 125, 185, 185, 255, 82)
+        )
+        for i, width in enumerate(widths):
             self.table.setColumnWidth(i, width)
         if indices:
             self.table.selectRow(0)
         else:
             self.left.setPlainText("当前筛选没有记录。")
             self.right.clear()
+        if self.data.is_catalog:
+            self.footer.setText(
+                f"目录与材料    一致 {self.data.counts['一致']:,} 项    显示 {len(indices):,} 项    未比较板件和图形"
+            )
+            self.footer.setToolTip(action_headline(self.data))
+            return
+        self.footer.setToolTip("")
         if mode == "处理变化":
             self.footer.setText(action_headline(self.data) + f" 当前显示 {len(indices):,} 项。")
             return
@@ -338,6 +377,8 @@ class ComparePage(QWidget):
             "对照当前两份文件中的拆单记录，保留长宽方向和明细次数。处理状态按本次导入规则判定。",
             "差异来自清单内容，也可能来自识别范围、漏读或版本选择。待配对项分开列示，不能作为增减量。",
         ]
+        if self.data and self.data.is_catalog:
+            notes = []
         if self.data:
             QMessageBox.information(
                 self, "比较说明", "\n\n".join([action_headline(self.data), *notes, *self.data.warnings])
@@ -346,7 +387,8 @@ class ComparePage(QWidget):
     def export(self):
         if not self.data:
             return
-        dest = self.owner.output / (self.data.after.path.stem + "_版本对照.xlsx")
+        suffix = "_目录与材料对照.xlsx" if self.data.is_catalog else "_版本对照.xlsx"
+        dest = self.owner.output / (self.data.after.path.stem + suffix)
         target, _ = QFileDialog.getSaveFileName(
             self, "保存版本对照表", str(dest), "工作簿 (*.xlsx)", options=QFileDialog.DontConfirmOverwrite
         )

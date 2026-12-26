@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from drawing.revisions.catalog import Entry
 from drawing.revisions.match import compare_documents
 from drawing.revisions.report import export_comparison
 
@@ -23,6 +24,8 @@ def _source(root, key, data):
 def _entry(part, verbose):
     if part is None:
         return None
+    if isinstance(part, Entry):
+        return part.payload(evidence=verbose)
     value = {
         "quote_row": part.line,
         "location": part.location_text(),
@@ -59,6 +62,7 @@ def compare(data, root):
             "include_evidence",
             "include_same",
             "actions_only",
+            "catalog_only",
         },
         {"before", "after"},
     )
@@ -66,15 +70,17 @@ def compare(data, root):
     verbose = flag(data, "include_evidence")
     all_rows = flag(data, "include_same")
     actions = flag(data, "actions_only")
+    catalog = flag(data, "catalog_only")
     if actions and all_rows:
         raise ValueError("只看处理变化和包含一致行不能同时启用。")
     a, old = _source(root, "before", data)
     b, new = _source(root, "after", data)
-    diff = compare_documents(a, b, old, after_project=new)
+    diff = compare_documents(a, b, old, after_project=new, catalog_only=catalog)
     rows = diff.numbered(include_same=all_rows, actions_only=actions)
     result = {
-        "before_rows": len(diff.before.parts),
-        "after_rows": len(diff.after.parts),
+        **diff.scope,
+        "before_rows": diff.before.count,
+        "after_rows": diff.after.count,
         "counts": dict(diff.counts),
         "action_summary": diff.action_summary,
         "warnings": diff.warnings,

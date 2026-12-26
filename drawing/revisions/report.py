@@ -299,7 +299,12 @@ def export_comparison(data: Comparison, target: Path) -> Path:
 
     def write(path):
         data.check_current()
-        _write(data, path)
+        if data.is_catalog:
+            from .catalog_book import write_catalog
+
+            write_catalog(data, path)
+        else:
+            _write(data, path)
         data.check_current()
 
     return publish_copy(Path(target), write)

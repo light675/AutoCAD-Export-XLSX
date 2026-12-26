@@ -61,7 +61,7 @@
 - `inspect_cad` 列出 DXF 或 DWG 的版次、单位、布局、实体种类、图层统计与 `source_sha256`。
 - `query_entities` 在允许详情时按 `layout`、`layer`、`kinds`、`handles`、`contains` 或 `box` 检索。例 `{"filename":"玄关.dwg","kinds":["DIMENSION"],"limit":12}`。下一页带上同一 `source_sha256`。矩形范围筛选代表点，坐标用原图单位。`world_measurement` 取几何量，`text` 可能被人为覆盖。请检查 `limited` 和 `skipped`。
 - `parse_document` 提取 `rows`、`issues` 或 `ai_rows`。详情权限下可取 `ocr_lines`、`ocr_cells`、`materials`、`index` 等证据。`export_workbook` 生成独立的内部工作簿。导出时若需补名，请使用本次解析的 `document_id` 和用户已核对的 `changes`，设置 `confirmed=true`。
-- `check_cabinet` 核查真实模型或板件坐标。`compare_revisions` 对照旧版和新版文件，`actions_only=true` 只列配对项中的处理状态变化。
+- `check_cabinet` 核查真实模型或板件坐标。`compare_revisions` 对照旧版和新版文件，`actions_only=true` 只列配对项中的处理状态变化。对照两版 DXF 或 DWG 的目录、材料与设备标注，用 `catalog_only=true`。默认仅列差异，`include_same=true` 可查相同项。类别汇总见 `sections`。未授权详情时只返回状态、字段名、类别与条次，图名、规格、图层、句柄和设备坐标不会发给模型。
 - `preview_names` 对待补 CSV 或 XLSX 取行号和证据，可选 `reference`。用户同意后，`apply_names` 接收同一文件名、该预览的 `document_id`、行 ID 到名称的映射 `changes` 和 `confirmed=true`。这组行号与解析导出使用的行号不可互换。
 
 ### 从需求书到核验表

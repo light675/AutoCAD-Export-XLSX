@@ -290,6 +290,26 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             separate = await self.call(c, "check_brief", source=current.name)
             self.assertEqual(separate["brief"]["project"]["title"], "新版本")
 
+    async def test_catalog_values_are_private_unless_enabled(self):
+        from drawing import examples
+
+        samples = examples.create_examples(self.root, "catalog")
+        for f in (examples.CATALOG_OLD, examples.CATALOG_NEW):
+            (self.root / f).write_bytes((samples / f).read_bytes())
+        params = {"before": examples.CATALOG_OLD, "after": examples.CATALOG_NEW, "catalog_only": True}
+        for details in (False, True):
+            async with self.client(share_details=details) as c:
+                changed = await self.call(c, "compare_revisions", **params)
+                self.assertEqual(changed["total"], 5)
+                self.assertEqual(changed["mode"], "catalog")
+                self.assertEqual("白橡饰面" in str(changed), details)
+                self.assertEqual("handle" in str(changed), details)
+                result = await self.call(c, "compare_revisions", **params, include_same=True, offset=5)
+                self.assertEqual(result["total"], 7)
+                self.assertEqual([row["number"] for row in result["changes"]], [6, 7])
+                err = await c.call_tool("compare_revisions", {**params, "actions_only": True})
+                self.assertTrue(err.is_error)
+
     async def test_revision_actions_keep_reasons_private_by_default(self):
         text = "编号,名称,长,宽,厚,数量,数量来源\nC01,侧板,680,400,18,1,未写默认1\nC02,门板,450,410,18,2,\n"
         (self.root / "first.csv").write_text(text, encoding="utf8")

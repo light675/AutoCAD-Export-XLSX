@@ -22,6 +22,7 @@ from drawing.naming.provider import safe_rows
 from drawing.naming.save import write_names
 from drawing.naming.source import inspect_table
 from drawing.naming.suggest import plan_names
+from drawing.revisions.catalog import Entry
 from drawing.revisions.match import compare_documents
 
 from .workspace import Workspace
@@ -183,16 +184,24 @@ def register(server, expose, workspace: Workspace):
 
     @expose("比较两版图纸或材料表")
     def compare_revisions(
-        before: str, after: str, offset: int = 0, limit: int = 20, actions_only: StrictBool = False
+        before: str,
+        after: str,
+        offset: int = 0,
+        limit: int = 20,
+        actions_only: StrictBool = False,
+        catalog_only: StrictBool = False,
+        include_same: StrictBool = False,
     ) -> dict:
-        """比较两份文件的板件差异与件数变化。actions_only 只看配对行处理变化。处理原因等详情需授权。"""
-        diff = compare_documents(workspace.source(before), workspace.source(after))
+        """比较板件或 CAD 目录。catalog_only 指定只比目录、材料和设备文字。include_same 可查看一致项。详情需授权。"""
+        diff = compare_documents(workspace.source(before), workspace.source(after), catalog_only=catalog_only)
 
-        changes = diff.numbered(actions_only=actions_only)
+        changes = diff.numbered(actions_only=actions_only, include_same=include_same)
 
         def row(p):
             if not p:
                 return None
+            if isinstance(p, Entry):
+                return p.payload(verbose, evidence=verbose)
             return {
                 "mm": list(p.mm),
                 "quantity": p.pieces,
@@ -212,6 +221,7 @@ def register(server, expose, workspace: Workspace):
             }
 
         return {
+            **diff.scope,
             "counts": dict(diff.counts),
             "action_summary": diff.action_summary,
             "total": len(changes),

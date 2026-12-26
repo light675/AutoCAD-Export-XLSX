@@ -213,7 +213,7 @@ def specification(port=8765):
     customer = {**source, "identity": ref("OfferIdentity"), "logo": ref("InputFile")}
     operations = {
         "compare": (
-            "比较两份图纸或板件表",
+            "比较两份板件表或 CAD 目录、材料与设备标注",
             "compareDocuments",
             obj(
                 {
@@ -225,11 +225,14 @@ def specification(port=8765):
                     "include_evidence": FLAG,
                     "include_same": FLAG,
                     "actions_only": FLAG,
+                    "catalog_only": FLAG,
                 },
                 ["before", "after"],
             ),
             obj(
                 {
+                    "mode": {"type": "string", "enum": ["catalog"]},
+                    "sections": {"type": "object"},
                     "before_rows": {"type": "integer"},
                     "after_rows": {"type": "integer"},
                     "action_summary": {"type": "object", "additionalProperties": {"type": "integer"}},

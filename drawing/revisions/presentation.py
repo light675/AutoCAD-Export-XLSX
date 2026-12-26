@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from .catalog import Entry
 from .model import Change, Part
 
 
@@ -39,6 +40,10 @@ def action_basis(part: Part):
 
 
 def action_headline(data):
+    if data.is_catalog:
+        return "    ".join(
+            f"{title} {s['before']} → {s['after']}" for title, s in data.scope["sections"].items()
+        )
     stats = data.action_summary
     before, after = stats["before_included"], stats["after_included"]
     return (
@@ -47,18 +52,23 @@ def action_headline(data):
     )
 
 
-def brief(row: Change, part: Part | None):
+def brief(row: Change, part: Part | Entry | None):
     if part is None:
         return "—"
+    if isinstance(part, Entry):
+        fields = dict(part.fields)
+        return "  ·  ".join(fields[key] or "—" for key in row.fields) if row.fields else part.name
     fields = values(part)
     if not row.fields:
         return f"{part.dimensions} mm\n{number(part.pieces)} 件 · {part.action}"
     return "\n".join(f"{k}  {fields[k] or '—'}" for k in row.fields)
 
 
-def detail(row: Change, part: Part | None):
+def detail(row: Change, part: Part | Entry | None):
     if not part:
         return "无对应行"
+    if isinstance(part, Entry):
+        return part.location + "\n" + part.describe(row.fields) + "\n" + row.reason
     lines = [f"{part.location_text()}    ·    本次报价行 {part.line}"]
     if part.customer:
         lines.append("客户    " + part.customer)

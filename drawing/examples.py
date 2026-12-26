@@ -26,6 +26,8 @@ TARGET = "待补名称.xlsx"
 REFERENCE = "已核参考表.csv"
 OLD = "餐边柜 · 初稿.csv"
 NEW = "餐边柜 · 复尺后.csv"
+CATALOG_OLD = "书房 · 目录初稿.dxf"
+CATALOG_NEW = "书房 · 目录复核.dxf"
 WOOD = "梧桐里 · 全屋木作需求.docx"
 NOTES = "玄关 · 沟通记录.txt"
 CORRECTION = "书柜 · 校订练习.dxf"
@@ -54,6 +56,7 @@ GUIDE = """图纸出表  |  离线练习文件
 4. 版本对照
    依次选择「餐边柜 · 初稿.csv」与「餐边柜 · 复尺后.csv」。核实层板尺寸和件数、门板工艺及单价，
    检查新增与减少的板件，导出含差异和原始位置的复核清单。
+   勾选「只比目录」后点「试用样例」，对照虚构书房的图名、材料规格和设备标注。
 
 5. 全屋出图
    在「全屋出图」导入「梧桐里 · 全屋木作需求.docx」，查看护墙板、门套和柜体。
@@ -178,6 +181,34 @@ def _revisions(root):
             writer.writerows(rows)
 
 
+def _catalog(root):
+    import ezdxf
+    from ezdxf import zoom
+
+    for changed, name in enumerate((CATALOG_OLD, CATALOG_NEW)):
+        doc = ezdxf.new("R2018", units=4)
+        doc.styles.add("CN", font="msyh.ttc")
+        ms = doc.modelspace()
+
+        def row(y, texts, space=ms):
+            for n, text in enumerate(texts):
+                space.add_text(text, dxfattribs={"insert": (100 * n, y), "style": "CN", "height": 10})
+
+        row(630, ("书房  /  图纸目录",))
+        row(568, ("01", "PL-01", "平面布置图", "A2", "1:50"))
+        row(530, ("02", "EL-01", "书墙立面详图" if changed else "书墙立面图", "A2", "1:30"))
+        row(
+            492, ("03", "EL-03" if changed else "EL-02", "门套节点" if changed else "踢脚线节点", "A3", "1:5")
+        )
+        row(380, ("用材说明",))
+        row(320, ("WD-02", "白橡饰面", "15mm" if changed else "12mm", "书墙", "B级"))
+        row(282, ("CT 01", "瓷砖", "地面", "300*300", "A级"))
+        row(160, ("设备预留",))
+        row(105, ("W700*D500*H850" if changed else "W650*D500*H850",))
+        zoom.extents(ms)
+        doc.saveas(root / name)
+
+
 def _correction(root):
     import ezdxf
     from ezdxf import zoom
@@ -217,7 +248,7 @@ def _wood(root):
 
 def create_examples(output: Path, kind: str = "all") -> Path:
     """按需生成一套练习文件，先写入临时目录，完成后整个目录一起移动。"""
-    if kind not in {"all", "scan", "cabinet", "names", "trial", "compare", "wood", "correction"}:
+    if kind not in {"all", "scan", "cabinet", "names", "trial", "compare", "catalog", "wood", "correction"}:
         raise ValueError("无法识别的练习类型。")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -246,6 +277,8 @@ def create_examples(output: Path, kind: str = "all") -> Path:
             _names(root)
         if kind in ("all", "compare"):
             _revisions(root)
+        if kind in ("all", "catalog"):
+            _catalog(root)
         if kind in ("all", "wood"):
             _wood(root)
         if kind in ("all", "correction"):

@@ -233,7 +233,24 @@ def compare_test(samples, root, window, app):
         "未能对照尺寸修改",
     )
     export_comparison(diff, root / "版本对照表.xlsx")
-    return {"differences": len(diff.changed)}
+    first, second = samples / examples.CATALOG_OLD, samples / examples.CATALOG_NEW
+    catalog = compare_documents(first, second)
+    require(
+        catalog.is_catalog and catalog.counts == {"变更": 3, "一致": 2, "新增": 1, "减少": 1},
+        "目录对照条数不符",
+    )
+    page.drop_files([first, second])
+    page.loaded(catalog)
+    page.search.setText("白橡饰面")
+    app.processEvents()
+    require(
+        len(page.grid.order) == 1
+        and "12mm" in page.left.toPlainText()
+        and "15mm" in page.right.toPlainText(),
+        "目录差异定位失败",
+    )
+    export_comparison(catalog, root / "目录对照.xlsx")
+    return {"differences": len(diff.changed), "catalog_changes": len(catalog.changed)}
 
 
 def millwork_test(samples, root, window, app):

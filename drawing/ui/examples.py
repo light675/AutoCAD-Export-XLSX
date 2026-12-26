@@ -100,10 +100,16 @@ def activate(owner, kind: str):
     elif kind == "trial":
         owner.sources.append([root / examples.TRIAL])
         owner.subtitle.setText("点击「检查并导出」，在结果中选择「三维核查」，比较 A、B 两组顶板。")
-    elif kind == "compare":
+    elif kind in ("compare", "catalog"):
         owner.show_page(6)
         page = owner.comparison
-        page.drop_files([root / examples.OLD, root / examples.NEW])
+        page.catalog.setChecked(kind == "catalog")
+        names = (
+            (examples.CATALOG_OLD, examples.CATALOG_NEW)
+            if kind == "catalog"
+            else (examples.OLD, examples.NEW)
+        )
+        page.drop_files([root / name for name in names])
         page.analyze()
     elif kind == "names":
         owner.show_page(4)

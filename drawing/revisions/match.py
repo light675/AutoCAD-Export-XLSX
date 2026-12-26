@@ -61,6 +61,10 @@ def _extra(row, key, old_lines):
 
 
 def compare(before: Document, after: Document):
+    if before.catalog or after.catalog:
+        from .catalog import compare_catalog
+
+        return compare_catalog(before, after)
     clients, notes = _common(before, after)
     frames = all(any(p.handle or p.title for p in doc.parts) for doc in (before, after))
     left = {i: _key(p, clients, frames) for i, p in enumerate(before.parts)}
@@ -98,11 +102,16 @@ def compare(before: Document, after: Document):
 
 
 def compare_documents(
-    before: Path, after: Path, project: Project | None = None, *, after_project: Project | None = None
+    before: Path,
+    after: Path,
+    project: Project | None = None,
+    *,
+    after_project: Project | None = None,
+    catalog_only: bool = False,
 ):
     """读取两个独立来源。after_project 可用于指定第二个工作表、图层或扫描范围。"""
-    left = load_document(before, project)
-    right = load_document(after, after_project or project)
+    left = load_document(before, project, catalog_only=catalog_only)
+    right = load_document(after, after_project or project, catalog_only=catalog_only)
     result = compare(left, right)
     result.check_current()
     return result

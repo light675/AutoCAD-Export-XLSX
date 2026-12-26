@@ -53,12 +53,31 @@ def _part(line, index):
     )
 
 
-def load_document(path: Path, project: Project | None = None) -> Document:
+def load_document(path: Path, project: Project | None = None, *, catalog_only=False) -> Document:
     path = Path(path).absolute()
+    cad = path.suffix.lower() in {".dwg", ".dxf"}
+    if type(catalog_only) is not bool or (catalog_only and not cad):
+        raise ValueError("只比目录需选择两份 DXF 或 DWG 图纸。")
     source = checksum(path)
     data = parse(path, project or Project())
+    if cad and (catalog_only or not data.tables.latest):
+        from .catalog import extract_catalog
+
+        entries = tuple(extract_catalog(data.tables))
+        if not entries:
+            raise ValueError(f"「{path.name}」中没有可对照的图纸目录、材料或设备标注。请核对图层和范围。")
+        if len(entries) > MAX_LINES:
+            raise ValueError("每份图纸最多比较 50000 行目录与标注，请按图层拆分。")
+        notes = []
+        if data.tables.latest:
+            notes.append(f"本次选择只比目录，另有 {len(data.tables.latest)} 行板件未比较。")
+        if data.tables.issues:
+            notes.append(f"另有 {len(data.tables.issues)} 条识别或核查提示，请打开单份导出结果查看。")
+        result = Document(path, source, [], notes, entries)
+        result.check()
+        return result
     if not data.tables.latest:
-        raise ValueError(f"「{path.name}」中没有可对照的板件明细。材料目录和无尺寸文字不参与本次比较。")
+        raise ValueError(f"「{path.name}」中没有可对照的板件明细。请核对文件内容及选项。")
     if len(data.tables.latest) > MAX_LINES:
         raise ValueError("每份文件最多比较 50000 行明细，请分开处理。")
     lines = data.check()
