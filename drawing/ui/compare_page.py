@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from desktop_results import Grid
 from desktop_style import Choice, button, field, frame, label, layout
 from drawing.revisions.match import compare_documents
-from drawing.revisions.presentation import brief, detail
+from drawing.revisions.presentation import action_headline, brief, detail
 from drawing.revisions.report import export_comparison
 from drawing.scans.types import SCAN_SUFFIXES
 
@@ -108,11 +108,11 @@ class ComparePage(QWidget):
         self.controls = QWidget()
         tools = layout(self.controls, gap=9)
         self.scope = Choice()
-        self.scope.addItems(["只看差异", "新增", "减少", "变更", "待配对", "一致", "全部明细"])
+        self.scope.addItems(["只看差异", "新增", "减少", "变更", "待配对", "一致", "全部明细", "处理变化"])
         self.scope.setAccessibleName("比较范围")
         self.scope.currentIndexChanged.connect(self.apply_filter)
         tools.addWidget(self.scope)
-        self.search = field("搜索编号、名称、尺寸或图框")
+        self.search = field("搜索编号、名称、尺寸或待核原因")
         self.search.textChanged.connect(self.apply_filter)
         self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         tools.addWidget(self.search, 1)
@@ -252,6 +252,7 @@ class ComparePage(QWidget):
         self.warnings.setText(f"比较说明 ({len(data.warnings)})" if data.warnings else "比较说明")
         counts = data.counts
         self.summary.setText("   ".join(f"{s} {counts[s]}" for s in ("新增", "减少", "变更", "待配对")))
+        self.summary.setToolTip(action_headline(data))
         self.rows = []
         for i, row in enumerate(data.changes, 1):
             part = row.current
@@ -280,6 +281,9 @@ class ComparePage(QWidget):
             if mode == "只看差异":
                 if row.status == "一致":
                     return False
+            elif mode == "处理变化":
+                if not row.action_changed:
+                    return False
             elif mode != "全部明细" and row.status != mode:
                 return False
             if not term:
@@ -292,7 +296,15 @@ class ComparePage(QWidget):
                         s
                         for p in (row.old, row.new)
                         if p
-                        for s in (p.name, p.dimensions, p.handle, p.process, p.title)
+                        for s in (
+                            p.name,
+                            p.dimensions,
+                            p.handle,
+                            p.process,
+                            p.title,
+                            p.reason,
+                            p.quantity_source,
+                        )
                     ]
                 )
             )
@@ -308,6 +320,9 @@ class ComparePage(QWidget):
         else:
             self.left.setPlainText("当前筛选没有记录。")
             self.right.clear()
+        if mode == "处理变化":
+            self.footer.setText(action_headline(self.data) + f" 当前显示 {len(indices):,} 项。")
+            return
         self.footer.setText(
             f"旧版 {len(self.data.before.parts):,} 行    ·    新版 {len(self.data.after.parts):,} 行    ·    显示 {len(indices):,} 项"
         )
@@ -324,7 +339,9 @@ class ComparePage(QWidget):
             "差异来自清单内容，也可能来自识别范围、漏读或版本选择。待配对项分开列示，不能作为增减量。",
         ]
         if self.data:
-            QMessageBox.information(self, "比较说明", "\n\n".join([*notes, *self.data.warnings]))
+            QMessageBox.information(
+                self, "比较说明", "\n\n".join([action_headline(self.data), *notes, *self.data.warnings])
+            )
 
     def export(self):
         if not self.data:

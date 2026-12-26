@@ -13,7 +13,7 @@ import workbook_style as style
 from drawing.files import publish_copy
 
 from .model import Comparison
-from .presentation import brief
+from .presentation import action_basis, action_headline, brief
 
 COLORS = {
     "新增": (style.MINT, style.TEAL),
@@ -21,6 +21,9 @@ COLORS = {
     "待配对": (style.WARN, style.AMBER),
     "变更": (style.INPUT, style.BLUE),
     "一致": (style.MIST, style.MUTED),
+    "计入": (style.MINT, style.TEAL),
+    "待核": (style.WARN, style.AMBER),
+    "排除": (style.ERROR, style.RED),
 }
 
 HEAD = ("对照号", "状态", "编号", "名称", "变动项", "旧版", "新版", "对应依据与提示")
@@ -109,12 +112,17 @@ def _overview(ws, data):
         "先查待配对和处理状态，再查名称、尺寸、件数、单位、单价、材料与工艺。未计算安装费、运输费等费用。",
     )
     bar(14, "来源", "按对照号查阅两版的原始位置、工艺及图框。图纸识别范围、版本选择及漏读都可能产生差异。")
-    for n, warning in enumerate(data.warnings, 15):
+    bar(15, "计入对照", action_headline(data))
+    for n, warning in enumerate(data.warnings, 16):
         bar(n, "提示", warning)
-    r = 15 + len(data.warnings)
+    r = 16 + len(data.warnings)
     ws.row_dimensions[r].height = 37
-    for c, title in ((1, "差异清单"), (4, "来源明细")):
-        cell = style.span(ws, r, c, c + 2, "查看" + title, bg=style.MINT, align="center")
+    links = ["差异清单", "来源明细"]
+    if data.action_changes:
+        links.insert(1, "处理变化")
+    span = 6 // len(links)
+    for c, title in zip(range(1, 7, span), links, strict=True):
+        cell = style.span(ws, r, c, c + span - 1, "查看" + title, bg=style.MINT, align="center")
         style.link(cell, title, "A1")
     style.setup(ws, f"A1:F{r}", landscape=False, one_page=True)
 
@@ -143,6 +151,48 @@ def _record(ws, r, data, widths, key, status, color_at):
         if value and (isinstance(value, str) or not center):
             height = max(height, style.height_for(value, w - 3))
     ws.row_dimensions[r].height = min(320, height)
+
+
+def _actions(book, data):
+    rows = data.action_changes
+    if not rows:
+        return
+    ws = book.create_sheet("处理变化")
+    widths = (10, 15, 20, 24, 24, 23, 35, 35)
+    style.table_header(
+        ws,
+        "两版计入与待核对照",
+        action_headline(data) + "\n仅列已配对项，新增、减少和待配对请查差异清单。单击对照号查看两版来源。",
+        ("对照号", "编号", "部件名称", "旧版位置", "新版位置", "旧版 → 新版", "旧版处理依据", "新版处理依据"),
+        widths,
+        freeze=2,
+        count=len(rows),
+    )
+    start = style.HEAD_ROW
+    source_row = style.HEAD_ROW + 1
+    for key, row in enumerate(data.changes, 1):
+        if row.action_changed:
+            start += 1
+            _record(
+                ws,
+                start,
+                (
+                    key,
+                    row.current.code,
+                    row.current.name,
+                    row.old.location_text(),
+                    row.new.location_text(),
+                    f"{row.old.action} → {row.new.action}",
+                    action_basis(row.old),
+                    action_basis(row.new),
+                ),
+                widths,
+                start,
+                row.new.action,
+                6,
+            )
+            style.link(ws.cell(start, 1), "来源明细", f"A{source_row}")
+        source_row += int(row.old is not None) + int(row.new is not None)
 
 
 def _write(data: Comparison, path: Path):
@@ -227,12 +277,14 @@ def _write(data: Comparison, path: Path):
                 3,
             )
     sources.print_area = f"A1:M{pos}"
+    _actions(book, data)
     book.save(path)
     book.close()
     saved = load_workbook(path, read_only=True)
     try:
         if (
-            saved["差异清单"].max_row != cur
+            (data.action_changes and saved["处理变化"].max_row != style.HEAD_ROW + len(data.action_changes))
+            or saved["差异清单"].max_row != cur
             or saved["来源明细"].max_row != pos
             or pos - style.HEAD_ROW != len(data.before.parts) + len(data.after.parts)
         ):

@@ -407,6 +407,26 @@ class WindowTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(p.model.changes(), {"S1R2": "左侧板"})
 
+    def test_filter_changed_actions_and_search_reasons(self):
+        from drawing.revisions.match import compare_documents
+
+        first, second = self.root / "旧表.csv", self.root / "新表.csv"
+        text = "编号,名称,长,宽,厚,数量,数量来源\nA,侧板,680,400,18,1,未写默认1\nB,门板,450,410,18,2,\n"
+        first.write_text(text, encoding="utf8")
+        second.write_text(text.replace("未写默认1", "").replace("410", "412"), encoding="utf8")
+        self.w.show_page(6)
+        p = self.w.comparison
+        p.drop_files([first, second])
+        p.loaded(compare_documents(first, second))
+        p.scope.setCurrentText("处理变化")
+        self.assertEqual(len(p.grid.order), 1)
+        self.assertIn("未标件数", p.left.toPlainText())
+        self.assertIn("改为计入 1 行", p.footer.text())
+        p.search.setText("核对数量")
+        self.assertEqual(len(p.grid.order), 1)
+        p.search.setText("门板")
+        self.assertEqual(len(p.grid.order), 0)
+
     def test_revision_import_swap_and_filters(self):
         from drawing import examples
         from drawing.revisions.match import compare_documents

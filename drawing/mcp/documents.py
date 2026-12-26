@@ -182,9 +182,13 @@ def register(server, expose, workspace: Workspace):
         }
 
     @expose("比较两版图纸或材料表")
-    def compare_revisions(before: str, after: str, offset: int = 0, limit: int = 20) -> dict:
-        """比较两份文件的板件差异与件数变化，不按表格行顺序硬配。详情需授权。"""
+    def compare_revisions(
+        before: str, after: str, offset: int = 0, limit: int = 20, actions_only: StrictBool = False
+    ) -> dict:
+        """比较两份文件的板件差异与件数变化。actions_only 只看配对行处理变化。处理原因等详情需授权。"""
         diff = compare_documents(workspace.source(before), workspace.source(after))
+
+        changes = diff.numbered(actions_only=actions_only)
 
         def row(p):
             if not p:
@@ -193,15 +197,33 @@ def register(server, expose, workspace: Workspace):
                 "mm": list(p.mm),
                 "quantity": p.pieces,
                 "row": p.line,
-                **({"name": p.name, "code": p.code, "handle": p.handle} if verbose else {}),
+                "action": p.action,
+                **(
+                    {
+                        "name": p.name,
+                        "code": p.code,
+                        "handle": p.handle,
+                        "reason": p.reason,
+                        "quantity_source": p.quantity_source,
+                    }
+                    if verbose
+                    else {}
+                ),
             }
 
         return {
             "counts": dict(diff.counts),
-            "total": len(diff.changed),
+            "action_summary": diff.action_summary,
+            "total": len(changes),
             "changes": [
-                {"status": r.status, "fields": list(r.fields), "before": row(r.old), "after": row(r.new)}
-                for r in _page(diff.changed, offset, limit)
+                {
+                    "number": n,
+                    "status": r.status,
+                    "fields": list(r.fields),
+                    "before": row(r.old),
+                    "after": row(r.new),
+                }
+                for n, r in _page(changes, offset, limit)
             ],
         }
 

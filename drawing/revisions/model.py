@@ -31,6 +31,7 @@ class Part:
     layout: str
     title: str
     raw: str
+    quantity_source: str = ""
 
     @property
     def dimensions(self):
@@ -61,6 +62,10 @@ class Change:
     reason: str
 
     @property
+    def action_changed(self):
+        return bool(self.old and self.new and self.old.action != self.new.action)
+
+    @property
     def current(self) -> Part:
         return self.new or self.old
 
@@ -79,6 +84,34 @@ class Comparison:
     @property
     def changed(self):
         return [row for row in self.changes if row.status != "一致"]
+
+    @property
+    def action_changes(self):
+        """保留整份对照表的对照号，不把增减和待配对推断为状态变化。"""
+        return [(n, row) for n, row in enumerate(self.changes, 1) if row.action_changed]
+
+    def numbered(self, *, include_same=False, actions_only=False):
+        if actions_only and include_same:
+            raise ValueError("只看处理变化和包含一致行不能同时启用。")
+        if actions_only:
+            return self.action_changes
+        return [(i, c) for i, c in enumerate(self.changes, 1) if include_same or c.status != "一致"]
+
+    @property
+    def action_summary(self):
+        before = sum(p.action == "计入" for p in self.before.parts)
+        after = sum(p.action == "计入" for p in self.after.parts)
+        changes = self.action_changes
+        entered = sum(c.new.action == "计入" for _, c in changes)
+        left = sum(c.old.action == "计入" for _, c in changes)
+        return {
+            "before_included": before,
+            "after_included": after,
+            "changed": len(changes),
+            "entered": entered,
+            "left": left,
+            "other": len(changes) - entered - left,
+        }
 
     def check_current(self):
         self.before.check()

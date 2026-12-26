@@ -37,7 +37,13 @@ def _entry(part, verbose):
         "process": part.process,
     }
     if verbose:
-        value.update(handle=part.handle, layout=part.layout, raw=part.raw, reason=part.reason)
+        value.update(
+            handle=part.handle,
+            layout=part.layout,
+            raw=part.raw,
+            reason=part.reason,
+            quantity_source=part.quantity_source,
+        )
     return value
 
 
@@ -52,20 +58,25 @@ def compare(data, root):
             "include_excel",
             "include_evidence",
             "include_same",
+            "actions_only",
         },
         {"before", "after"},
     )
     excel = flag(data, "include_excel")
     verbose = flag(data, "include_evidence")
     all_rows = flag(data, "include_same")
+    actions = flag(data, "actions_only")
+    if actions and all_rows:
+        raise ValueError("只看处理变化和包含一致行不能同时启用。")
     a, old = _source(root, "before", data)
     b, new = _source(root, "after", data)
     diff = compare_documents(a, b, old, after_project=new)
-    rows = diff.changes if all_rows else diff.changed
+    rows = diff.numbered(include_same=all_rows, actions_only=actions)
     result = {
         "before_rows": len(diff.before.parts),
         "after_rows": len(diff.after.parts),
         "counts": dict(diff.counts),
+        "action_summary": diff.action_summary,
         "warnings": diff.warnings,
         "rows": [
             {
@@ -76,7 +87,7 @@ def compare(data, root):
                 "before": _entry(row.old, verbose),
                 "after": _entry(row.new, verbose),
             }
-            for n, row in enumerate(rows[:LIMIT], 1)
+            for n, row in rows[:LIMIT]
         ],
         "truncated": len(rows) > LIMIT,
     }

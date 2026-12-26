@@ -71,6 +71,61 @@ class Revisions(unittest.TestCase):
         self.assertEqual(diff.counts, {"一致": 1, "新增": 1})
         self.assertIn("拆分方式", diff.changed[0].reason)
 
+    def test_status_movements_keep_original_source_keys_and_reasons(self):
+        header = "编号,名称,长,宽,厚,数量,数量来源,处理\n"
+        self.before.write_text(
+            header + "N01,门板,600,400,18,1,,计入\n"
+            "N02,层板,820,260,18,1,未写默认1,\n"
+            "N03,顶板,760,460,18,2,,计入\n"
+            "N04,后板,720,400,9,1,,待核\n",
+            encoding="utf8",
+        )
+        self.after.write_text(
+            header + "N03,顶板,760,460,18,2,,待核\n"
+            "N02,层板,820,260,18,1,,计入\n"
+            "N04,后板,720,400,9,1,,排除\n"
+            "N05,侧板,850,350,18,2,,计入\n",
+            encoding="utf8",
+        )
+        diff = compare_documents(self.before, self.after)
+        self.assertEqual(
+            diff.action_summary,
+            {"before_included": 2, "after_included": 2, "changed": 3, "entered": 1, "left": 1, "other": 1},
+        )
+        self.assertEqual(len(diff.changed), 5)
+        self.assertTrue(all(r.fields == ("处理",) for _, r in diff.action_changes))
+        file = export_comparison(diff, self.root / "处理变化.xlsx")
+        book = load_workbook(file)
+        self.addCleanup(book.close)
+        action = book["处理变化"]
+        self.assertEqual(action.max_row, 7)
+        for (key, r), line in zip(diff.action_changes, action.iter_rows(min_row=5), strict=True):
+            self.assertEqual(line[0].value, key)
+            sheet, cell = line[0].hyperlink.location.split("!")
+            self.assertEqual(sheet, "'来源明细'")
+            self.assertEqual(book["来源明细"][cell].value, key)
+            self.assertEqual(line[5].value, r.old.action + " → " + r.new.action)
+            if r.old.code == "N02":
+                self.assertIn("未标件数", line[6].value)
+                self.assertIn("未列件数来源", line[7].value)
+
+        def upload(path):
+            return {"filename": path.name, "data": base64.b64encode(path.read_bytes()).decode()}
+
+        with tempfile.TemporaryDirectory(dir=self.root) as tmp:
+            args = dict(
+                before=upload(self.before), after=upload(self.after), actions_only=True, include_evidence=True
+            )
+            resp = dispatch("/v1/compare", args, Path(tmp))
+            self.assertEqual(resp["action_summary"], diff.action_summary)
+            self.assertEqual([r["number"] for r in resp["rows"]], [i for i, _ in diff.action_changes])
+            self.assertTrue(any(r["before"]["quantity_source"] == "未写默认1" for r in resp["rows"]))
+        with (
+            tempfile.TemporaryDirectory(dir=self.root) as tmp,
+            self.assertRaisesRegex(ValueError, "不能同时"),
+        ):
+            dispatch("/v1/compare", {**args, "include_same": True}, Path(tmp))
+
     def test_worksheets_can_differ(self):
         book = Workbook()
         book.active.title = "初稿"

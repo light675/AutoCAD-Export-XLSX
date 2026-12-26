@@ -239,6 +239,23 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             separate = await self.call(c, "check_brief", source=current.name)
             self.assertEqual(separate["brief"]["project"]["title"], "新版本")
 
+    async def test_revision_actions_keep_reasons_private_by_default(self):
+        text = "编号,名称,长,宽,厚,数量,数量来源\nC01,侧板,680,400,18,1,未写默认1\nC02,门板,450,410,18,2,\n"
+        (self.root / "first.csv").write_text(text, encoding="utf8")
+        (self.root / "second.csv").write_text(
+            text.replace("未写默认1", "").replace("410", "412"), encoding="utf8"
+        )
+        for verbose in (False, True):
+            async with self.client(share_details=verbose) as c:
+                r = await self.call(
+                    c, "compare_revisions", before="first.csv", after="second.csv", actions_only=True
+                )
+                self.assertEqual(r["total"], 1)
+                self.assertEqual(r["action_summary"]["entered"], 1)
+                item = r["changes"][0]
+                self.assertEqual((item["before"]["action"], item["after"]["action"]), ("待核", "计入"))
+                self.assertEqual("未写默认1" in str(item), verbose)
+
     async def test_sample_and_edited_source(self):
         payload = example()
         async with self.client(allow_output=True, allow_dwg=True) as c:

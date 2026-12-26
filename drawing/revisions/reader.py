@@ -49,6 +49,7 @@ def _part(line, index):
         layout=get("布局"),
         title=get("所属图号/标题"),
         raw=get("原始行")[:4000],
+        quantity_source=get("数量来源"),
     )
 
 
@@ -66,6 +67,12 @@ def load_document(path: Path, project: Project | None = None) -> Document:
         warnings.append("含扫描识别或 PDF 文字，缺项也可能是识别或页码范围不同。")
     if data.table_format == "XLSX":
         warnings.append("按导入规则对照明细，未求值的公式与附加费不参与比较。")
+        for issue in data.tables.issues:
+            if issue.get("问题类型") == "工作表取值说明" and "旧台账未记录件数来源" in issue.get(
+                "详细说明", ""
+            ):
+                warnings.append("旧台账未记录件数来源。件数为 1 时请对照原始标注确认是否为默认值。")
+                break
     if data.tables.outside:
         warnings.append(f"框外候选 {len(data.tables.outside)} 行不在拆单清单内。")
     result = Document(path, source, [_part(line, i) for i, line in enumerate(lines, 10)], warnings)

@@ -224,6 +224,7 @@ def specification(port=8765):
                     "include_excel": FLAG,
                     "include_evidence": FLAG,
                     "include_same": FLAG,
+                    "actions_only": FLAG,
                 },
                 ["before", "after"],
             ),
@@ -231,6 +232,7 @@ def specification(port=8765):
                 {
                     "before_rows": {"type": "integer"},
                     "after_rows": {"type": "integer"},
+                    "action_summary": {"type": "object", "additionalProperties": {"type": "integer"}},
                     "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
                     "warnings": arr(TEXT),
                     "rows": arr({"type": "object"}),

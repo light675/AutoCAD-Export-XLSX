@@ -25,6 +25,28 @@ def values(part: Part):
     }
 
 
+def action_basis(part: Part):
+    notes = []
+    if part.reason:
+        notes.append(part.reason)
+    if part.quantity_source == "未写默认1":
+        notes.append("未标件数，暂按 1 件")
+    elif not part.quantity_source and part.pieces == 1:
+        notes.append("表内为 1 件，未列件数来源")
+    elif part.quantity_source and "数量" in part.reason:
+        notes.append("件数来源  " + part.quantity_source)
+    return "。".join(notes) or "未触发待核规则"
+
+
+def action_headline(data):
+    stats = data.action_summary
+    before, after = stats["before_included"], stats["after_included"]
+    return (
+        f"计入 {before:,} → {after:,} 行。已配对明细中 {stats['changed']} 行处理变化，"
+        f"改为计入 {stats['entered']} 行，改为不计入 {stats['left']} 行，待核和排除互转 {stats['other']} 行。"
+    )
+
+
 def brief(row: Change, part: Part | None):
     if part is None:
         return "—"
@@ -47,7 +69,9 @@ def detail(row: Change, part: Part | None):
     for k in order:
         prefix = "● " if k in row.fields else ""
         lines.append(f"{prefix}{k}    {fields[k] or '—'}")
-    if part.reason:
+    if row.action_changed:
+        lines.insert(1, "处理依据    " + action_basis(part))
+    elif part.reason:
         lines.append("核查说明    " + part.reason)
     if part.raw:
         lines.append("原文    " + part.raw)
