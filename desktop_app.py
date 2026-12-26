@@ -70,6 +70,9 @@ def help_dialog(owner):
         <h3>柜体三维检查</h3>
         <p>在「三维柜体」可按尺寸建柜、导入三维 DXF 或板件坐标表。点击「保存模型」可取得 CSV 或 JSON 模板。选中问题高亮相应的板件，双击板件可编辑尺寸、位置和铰链方向。</p>
         <p>二维下料表若有整柜外廓，可从核查结果进入推演，先确认三项尺寸顺序。推演只检查当前假设。三维几何检查不替代承载力、五金和安装安全验算。</p>
+        <h3>在已有表格中补名称</h3>
+        <p>切换到「智能补名」，选择待补 CSV 或 XLSX。可另选一份 DXF 或已命名表格作为参考，或用上次导出作参考。分析后勾选要采纳的行，也能双击名称手改。另存副本时只写入原本缺名的单元格。</p>
+        <p>AI 辅助是可选功能。兼容 Chat Completions 接口，点击发送前可预览数据。程序只发出匿名行号、尺寸、数量和词表内的关键词。密钥仅在当前打开期间使用，AI 建议需要逐条采纳。</p>
         <h3>开源与许可</h3>
         <p>原作者 light675 · <a href="https://github.com/light675/AutoCAD-Export-XLSX">项目主页</a> · Apache License 2.0。
         分发二次开发版本时须保留适用的原作者署名，详见 LICENSE 和 NOTICE。</p>
@@ -114,6 +117,7 @@ class Window(QMainWindow):
         self.pages = QStackedWidget()
         root.addWidget(self.pages, 1)
         nav = layout(self.sidebar, vertical=True, margin=(15, 25, 15, 20), gap=6)
+        self.nav_layout = nav
         logo = layout(margin=(6, 0, 0, 0), gap=9)
         mark = label()
         mark.setPixmap(brand(39))
@@ -128,7 +132,13 @@ class Window(QMainWindow):
         self.group = QButtonGroup(self)
         self.nav = []
         for i, (title, glyph) in enumerate(
-            [("导出工作台", "home"), ("核查结果", "checks"), ("导出设置", "settings"), ("三维柜体", "cube")]
+            [
+                ("导出工作台", "home"),
+                ("核查结果", "checks"),
+                ("导出设置", "settings"),
+                ("三维柜体", "cube"),
+                ("智能补名", "rename"),
+            ]
         ):
             item = button(
                 "  " + title, lambda checked=False, i=i: self.show_page(i), "nav", glyph, color="#CEEEE6"
@@ -140,7 +150,8 @@ class Window(QMainWindow):
                 nav.addWidget(item)
         nav.addWidget(self.nav[2])
         nav.addStretch()
-        nav.addWidget(button("  使用说明", lambda: help_dialog(self), "nav", "help", color="#C2DBD6"))
+        self.help_button = button("  使用说明", lambda: help_dialog(self), "nav", "help", color="#C2DBD6")
+        nav.addWidget(self.help_button)
         line = frame("line")
         line.setStyleSheet("background:#345B56;")
         nav.addWidget(line)
@@ -179,7 +190,8 @@ class Window(QMainWindow):
         self.settings = Settings(lambda: self.show_page(0))
         self.results = Results(lambda: self.show_page(0), self.open_cabinet)
         self.cabinet = None
-        for page in [work, self.results, self.settings.page]:
+        self.naming = None
+        for page in [work, self.results, self.settings.page, QWidget(), QWidget()]:
             self.pages.addWidget(page)
 
         foot = frame("footer")
@@ -227,12 +239,23 @@ class Window(QMainWindow):
         self.details.remember.toggled.connect(self.remember_changed)
         QTimer.singleShot(0, self.update_folder)
 
+    def replace_page(self, index, page):
+        placeholder = self.pages.widget(index)
+        self.pages.removeWidget(placeholder)
+        placeholder.deleteLater()
+        self.pages.insertWidget(index, page)
+
     def show_page(self, index):
         if index == 3 and self.cabinet is None:
             from drawing.ui.cabinet_page import CabinetPage
 
             self.cabinet = CabinetPage(self)
-            self.pages.insertWidget(3, self.cabinet)
+            self.replace_page(3, self.cabinet)
+        if index == 4 and self.naming is None:
+            from drawing.ui.name_page import NamePage
+
+            self.naming = NamePage(self)
+            self.replace_page(4, self.naming)
         self.pages.setCurrentIndex(index)
         self.nav[index].setChecked(True)
         if index == 0:
@@ -256,6 +279,11 @@ class Window(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "directory"):
+            compact = self.height() < 540
+            self.nav_layout.setContentsMargins(*((10, 11, 10, 8) if compact else (15, 25, 15, 20)))
+            self.nav_layout.setSpacing(3 if compact else 6)
+            for control in (*self.nav, self.help_button):
+                control.setStyleSheet("min-height:34px" if compact else "")
             self.sidebar.setFixedWidth(166 if self.width() < 1050 else 194)
             self.active_settings.setVisible(self.width() >= 950)
             self.sources.picture.setVisible(self.width() >= 880)
@@ -291,6 +319,8 @@ class Window(QMainWindow):
     def dragEnterEvent(self, event):
         if not self.jobs.active and event.mimeData().hasUrls():
             event.acceptProposedAction()
+            if self.pages.currentIndex() in (3, 4):
+                return
             self.show_page(0)
             self.zone_over(True)
 
@@ -306,7 +336,13 @@ class Window(QMainWindow):
     def dropEvent(self, event):
         self.zone_over(False)
         if not self.jobs.active:
-            self.sources.add_paths([url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()])
+            paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+            if paths and self.pages.currentIndex() == 4:
+                self.naming.drop_files(paths)
+            elif paths and self.pages.currentIndex() == 3:
+                self.cabinet.load_path(paths[0])
+            else:
+                self.sources.add_paths(paths)
             event.acceptProposedAction()
 
     def start(self):
@@ -363,7 +399,9 @@ class Window(QMainWindow):
 
     def tick(self):
         elapsed = int(time.monotonic() - self.started_at)
-        caption = f"{self.jobs.index + 1} / {len(self.sources.files)}     {self.message}     ·     {elapsed} 秒"
+        caption = (
+            f"{self.jobs.index + 1} / {len(self.sources.files)}     {self.message}     ·     {elapsed} 秒"
+        )
         self.progress_text.setText(caption)
 
     def file_done(self, index, outcome):
@@ -406,6 +444,8 @@ class Window(QMainWindow):
             self.jobs.cancel()
 
     def closeEvent(self, event):
+        if self.naming:
+            self.naming.stop()
         if self.cabinet:
             self.cabinet.reader.stop()
         if self.jobs.active:

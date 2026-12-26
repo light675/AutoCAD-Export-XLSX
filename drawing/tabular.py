@@ -150,6 +150,13 @@ def xlsx_sheets(path: Path) -> list[Sheet]:
                     for c, cell in enumerate(row):
                         if cell.data_type == "f":
                             sheet.formulas.add((r, c))
+                            if not isinstance(cell.value, str):
+                                # 数组公式和模拟运算表为对象。比较结构与表达式，避免比较进程内地址。
+                                formula = cell.value
+                                values.append(
+                                    repr((sorted(dict(formula).items()), getattr(formula, "text", None)))
+                                )
+                                continue
                         values.append(string(cell.value))
                     while values and not values[-1]:
                         values.pop()

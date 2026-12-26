@@ -50,6 +50,56 @@ class WindowTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(list(self.output.glob(".cad-work-*")))
 
+    def test_names_preview_selection_and_override(self):
+        from desktop_app import Qt
+        from drawing.naming.provider import Config
+        from drawing.naming.suggest import plan_names
+        from drawing.naming.types import Suggestion
+        from drawing.ui.name_dialog import ProviderDialog
+
+        w = self.w
+        w.show_page(4)
+        p = w.naming
+        table = self.root / "加工.csv"
+        table.write_text("编号,长,宽,厚,备注\nA,800,410,18,左侧板\nB,750,300,18,待核\n", encoding="utf8")
+        ref = self.root / "样例.dxf"
+        p.drop_files([ref, table])
+        self.assertEqual(p.source.text(), str(table))
+        self.assertEqual(p.reference.text(), str(ref))
+        p.assign(None, True)
+        p.loaded(plan_names(table))
+        model = p.model
+        self.assertEqual(model.rowCount(), 2)
+        self.assertTrue(p.ai.isEnabled())
+        self.assertFalse(p.save.isEnabled())
+        dialog = ProviderDialog(
+            p, model.items, Config("http://localhost:10080/v1", "sample", "demo"), model.items[1:]
+        )
+        self.addCleanup(dialog.close)
+        self.assertEqual([r["id"] for r in dialog.selected], ["S1R3"])
+        dialog.scope.setCurrentIndex(0)
+        self.assertEqual(len(dialog.selected), 2)
+        dialog.endpoint.textEdited.emit("https://elsewhere.example.org")
+        self.assertEqual(dialog.key.text(), "")
+        p.confirm.click()
+        self.assertEqual(model.changes(), {"S1R2": "左侧板"})
+        model.apply_ai({k: Suggestion(k, "背板", 0.99, "AI 建议", "") for k in ("S1R2", "S1R3")})
+        self.assertEqual(model.changes(), {"S1R2": "左侧板"})
+        self.assertEqual(len(model.ai), 1)
+        p.filter.setCurrentIndex(5)
+        self.assertEqual(model.rowCount(), 1)
+        self.assertTrue(model.setData(model.index(0, 2), "活动层板", Qt.EditRole))
+        self.assertEqual(model.changes(), {"S1R2": "左侧板", "S1R3": "活动层板"})
+        self.assertTrue(p.save.isEnabled())
+        p.filter.setCurrentIndex(6)
+        self.assertEqual(model.rowCount(), 2)
+        p.clear.click()
+        self.assertEqual(model.rowCount(), 0)
+        self.assertFalse(p.save.isEnabled())
+        w.show_page(3)
+        w.show_page(4)
+        self.assertIs(w.pages.currentWidget(), p)
+
     def test_sample_review_and_forget(self):
         from desktop_app import Qt, Window
 

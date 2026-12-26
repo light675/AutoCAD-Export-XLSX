@@ -404,7 +404,10 @@ class CabinetPage(QWidget):
             "三维模型与板件 (*.json *.csv *.xlsx *.dxf);;坐标表 (*.xlsx *.csv);;DXF (*.dxf);;JSON (*.json)",
         )
         if path:
-            self.reader.start(_read, path, self.owner.settings.unit.currentData())
+            self.load_path(path)
+
+    def load_path(self, path):
+        self.reader.start(_read, path, self.owner.settings.unit.currentData())
 
     def imported(self, assembly):
         self.project = None
