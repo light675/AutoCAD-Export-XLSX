@@ -12,6 +12,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
+    QDialog,
     QFileDialog,
     QListWidget,
     QListWidgetItem,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from desktop_style import Choice, button, field, frame, label, layout
+from drawing.ai_transport import Config
 from drawing.millwork.fields import example, template
 from drawing.millwork.form import WORD_TEMPLATE, load_form, save_form, save_json
 from drawing.millwork.native import ready
@@ -49,16 +51,20 @@ class WoodPage(QWidget):
         self.sample_dir = None
         self.product = None
         self.plan = None
+        self.model_config = Config.environment()
         self.dirty = False
         self.outer = layout(self, vertical=True, margin=(24, 20, 24, 17), gap=12)
         head = layout(gap=8)
         head.addWidget(label("全屋出图", "heading"))
         head.addStretch()
         self.demo = button("示例", lambda: self.replace(example()), "flat", "sample")
+        self.interview_button = button("对话整理", self.interview, "flat", "rename")
         self.load = button("导入需求", self.open_form, "", "folder")
         self.save = button("保存需求", self.export_form, "", "file")
         self.tools = button("更多")
         more = QMenu(self.tools)
+        more.addAction("从沟通记录整理需求", self.interview)
+        more.addAction("保存当前需求书", self.export_form)
         more.addAction("导出空白 Word 需求书", lambda: self.export_form(blank=True))
         more.addAction("新建空白项目", lambda: self.replace(template()))
         more.addAction("从试画目录继续", self.resume)
@@ -66,7 +72,7 @@ class WoodPage(QWidget):
         more.addAction("更改输出目录", self.choose_output)
         more.addAction("AI 对话与 MCP 接入", self.ai_setup)
         self.tools.setMenu(more)
-        for control in (self.demo, self.load, self.save, self.tools):
+        for control in (self.demo, self.interview_button, self.load, self.save, self.tools):
             head.addWidget(control)
         self.outer.addLayout(head)
         self.steps = []
@@ -186,6 +192,31 @@ class WoodPage(QWidget):
     def open_report(self):
         self.browse(self.product.folder / "03_交叉核验.xlsx")
 
+    def interview(self):
+        from .interview import Interview
+
+        dialog = Interview(self, self.model_config)
+        accepted = dialog.exec() == QDialog.Accepted
+        self.model_config = dialog.config
+        data = dialog.payload
+        dialog.deleteLater()
+        if not accepted or not data:
+            return
+        if (
+            self.editor.payload() != template()
+            and QMessageBox.question(
+                self,
+                "建立新草稿",
+                "用已核对的对话结果替换当前表单？未保存的修改会丢失，已保存的文件保持不变。",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        self.invalidate()
+        self.editor.load(data)
+
     def ai_setup(self):
         from .mcp_setup import connection_dialog
 
@@ -272,7 +303,7 @@ class WoodPage(QWidget):
         self.next.setEnabled(True)
         self.back.setVisible(n > 0)
         self.back.setText("返回需求" if n in (1, 3) else "上一步")
-        self.save.setVisible(n < 3)
+        self.save.setVisible(n < 3 and self.width() > 695)
         for i, b in enumerate(self.steps):
             b.setChecked(i == n)
             b.setEnabled(
@@ -472,4 +503,6 @@ class WoodPage(QWidget):
         self.check_box.setSpacing(5 if compact else 9)
         self.editor.unit.setVisible(self.width() > 800)
         self.demo.setText("示例" if compact else "加载示例")
+        self.save.setVisible(self.stack.currentIndex() < 3 and self.width() > 695)
+        self.interview_button.setText("对话" if self.width() < 695 else "对话整理")
         self.update_path()

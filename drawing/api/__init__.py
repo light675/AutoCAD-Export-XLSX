@@ -13,6 +13,7 @@ from drawing.correction.write import store_copy as save_corrected_copy
 from drawing.millwork.fields import field_guide
 from drawing.millwork.fields import template as brief_template
 from drawing.millwork.form import load_form, save_form
+from drawing.millwork.interview import local_notes, request_notes
 from drawing.millwork.plan import plan_house
 from drawing.naming.offline import LocalModel
 from drawing.naming.offline import infer as local_suggestions
@@ -63,6 +64,8 @@ __all__ = [
     "load_form",
     "save_form",
     "plan_house",
+    "local_notes",
+    "request_notes",
     "make_sample",
     "deliver",
     "review_pair",
