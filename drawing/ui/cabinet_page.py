@@ -42,6 +42,45 @@ def _read(path, unit):
     return read_model(Path(path), unit=unit)
 
 
+class PanelList(QTableWidget):
+    """按右栏的实际宽度分配列宽。窄屏也为编号留出空间。"""
+
+    def __init__(self):
+        super().__init__()
+        self.issues = False
+        self.setWordWrap(False)
+        self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setMinimumSize(220, 91)
+        self.setStyleSheet(
+            "QTableView{font-size:13px;} QTableView::item{padding:0 4px;} QHeaderView::section{padding:0 4px;}"
+        )
+
+    def columns(self, issues):
+        self.issues = issues
+        self.horizontalHeader().setMinimumSectionSize(38)
+        self.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
+        self.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self._fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+        if self.currentIndex().isValid():
+            self.scrollTo(self.currentIndex())
+
+    def _fit(self):
+        if self.columnCount() != 3:
+            return
+        width = self.viewport().width()
+        if self.issues:
+            self.setColumnWidth(0, 40 if width < 280 else 55)
+            self.setColumnWidth(1, max(80, min(114, int(width * 0.37))))
+        else:
+            self.setColumnWidth(0, 53 if width < 280 else 65)
+            self.setColumnWidth(1, max(60, min(107, int(width * 0.3))))
+
+
 class CabinetPage(QWidget):
     def __init__(self, owner):
         super().__init__()
@@ -136,11 +175,14 @@ class CabinetPage(QWidget):
         self.explode = QSlider(Qt.Horizontal)
         self.explode.setRange(0, 80)
         self.swing = QSlider(Qt.Horizontal)
-        self.swing.setRange(0, 90)
+        self.witness = None
+        self.swing.setRange(0, 900)
+        self.swing.setPageStep(50)
+        self.swing.setAccessibleName("开门角度（每格 0.1 度）")
         self.swing.valueChanged.connect(self.swing_changed)
         self.explode.valueChanged.connect(self.update_view)
         self.swing_text = label("开门 0°", "small")
-        self.swing_text.setMinimumWidth(59)
+        self.swing_text.setMinimumWidth(72)
         sliders.addWidget(label("分解", "small"))
         sliders.addWidget(self.explode, 1)
         sliders.addWidget(self.swing_text)
@@ -162,7 +204,7 @@ class CabinetPage(QWidget):
             self.tabs.addButton(b)
             nav.addWidget(b, 1)
         right.addLayout(nav)
-        self.table = QTableWidget()
+        self.table = PanelList()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -171,7 +213,6 @@ class CabinetPage(QWidget):
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.table.setMinimumSize(188, 91)
         self.table.currentCellChanged.connect(self.selected_row)
         self.table.cellDoubleClicked.connect(self.double_click)
         right.addWidget(self.table, 1)
@@ -257,20 +298,35 @@ class CabinetPage(QWidget):
         self.canvas.reset_camera()
         self.only.setChecked(False)
         self.explode.setValue(0)
+        self.witness = None
+        self.swing.setRange(0, round(self.options.max_opening * 10))
         self.swing.setValue(0)
         self.back.setChecked(True)
         self.doors.setChecked(all(p.kind == "door" for p in self.panels))
         self.swing.setEnabled(any(p.hinge for p in self.panels))
-        self.swing.setToolTip("预览已设置铰链的门板，检查规则仍按原始板位运行。")
+        self.swing.setToolTip("选中开门问题或带铰链的门板时仅旋转该门，其他情况预览全部已设铰链的门板。")
         self.doors.setEnabled(any(p.kind == "door" for p in self.panels))
         self.back.setEnabled(any(p.kind == "back" for p in self.panels))
         self.update_view()
 
     def swing_changed(self, angle):
-        self.swing_text.setText(f"开门 {angle}°")
+        self.witness = None
         if angle:
             self.doors.setChecked(True)
         self.update_view()
+
+    def show_clash(self):
+        """与报告保持相同的单扇转动和浮点角度，避免整数滑块跳过窄区间。"""
+        code = self.alert.parts[0]
+        record = next(
+            (item for item in self.report.travel if item.group == self.alert.group and item.door == code),
+            None,
+        )
+        if record is None or record.witness is None:
+            return
+        self.explode.setValue(0)
+        self.swing.setValue(max(1, round(record.witness * 10)))
+        self.witness = record.witness
 
     def update_view(self, *_):
         active = {self.selected} if self.selected else set()
@@ -285,7 +341,13 @@ class CabinetPage(QWidget):
         self.canvas.show_doors = self.doors.isChecked() or all(p.kind == "door" for p in panels)
         self.canvas.show_back = self.back.isChecked() or all(p.kind == "back" for p in panels)
         self.canvas.spread = self.explode.value() / 100
-        self.canvas.swing = self.swing.value()
+        moving = self.alert.parts[0] if self.alert and self.alert.rule == "开门干涉" else None
+        if not moving and any(p.code == self.selected and p.kind == "door" and p.hinge for p in self.panels):
+            moving = self.selected
+        self.canvas.moving_door = moving
+        self.canvas.swing = self.witness if self.witness is not None else self.swing.value() / 10
+        angle = f"{self.canvas.swing:.3f}".rstrip("0").rstrip(".")
+        self.swing_text.setText(("单扇 " if moving else "开门 ") + angle + "°")
         self.canvas.set_data(panels, marks)
         self.edit.setEnabled(bool(self.selected))
         self.remove.setEnabled(bool(self.selected) and len(self.panels) > 1)
@@ -294,6 +356,8 @@ class CabinetPage(QWidget):
         issues = self.problems.isChecked()
         self.selected = ""
         self.alert = None
+        self.witness = None
+        self.swing.setValue(0)
         if issues:
             headers = ["级别", "核查项目", "关联板件"]
             values = [(x.severity, x.rule, "、".join(x.parts)) for x in self.findings]
@@ -305,12 +369,7 @@ class CabinetPage(QWidget):
         self.table.setColumnCount(3)
         self.table.setRowCount(len(values))
         self.table.setHorizontalHeaderLabels(headers)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
-        self.table.horizontalHeader().setMinimumSectionSize(55)
-        self.table.setColumnWidth(0, 55 if issues else 65)
-        self.table.setColumnWidth(1, 111 if issues else 107)
+        self.table.columns(issues)
         for r, row in enumerate(values):
             for c, text in enumerate(row):
                 item = QTableWidgetItem(text)
@@ -330,6 +389,7 @@ class CabinetPage(QWidget):
         )
         if issues and values:
             self.table.selectRow(0)
+        self.table.horizontalScrollBar().setValue(0)
         self.update_view()
 
     def selected_row(self, row, *_):
@@ -337,6 +397,7 @@ class CabinetPage(QWidget):
             return
         self.alert = None
         self.selected = ""
+        self.witness = None
         if self.problems.isChecked():
             self.alert = self.findings[row]
             self.info.setText("、".join(self.alert.parts[:3]) + "    " + self.alert.detail)
@@ -346,7 +407,7 @@ class CabinetPage(QWidget):
             if any(p.kind == "door" for p in chosen):
                 self.doors.setChecked(True)
             if self.alert.rule == "开门干涉":
-                self.swing.setValue(int(self.alert.value))
+                self.show_clash()
             else:
                 self.swing.setValue(0)
         else:

@@ -141,7 +141,7 @@ class CheckDialog(Editor):
         for line in [
             [("tolerance", "允许穿入 / mm"), ("joint_gap", "最大接触间隙 / mm")],
             [("max_span", "层板参考净跨 / mm"), ("door_gap", "门缝参考下限 / mm")],
-            [("min_contact", "最小接触面积 / mm²")],
+            [("min_contact", "最小接触面积 / mm²"), ("max_opening", "开门终点 / 1° 至 180°")],
         ]:
             for key, _ in line:
                 self.controls[key] = numeric(getattr(current, key))
@@ -151,7 +151,7 @@ class CheckDialog(Editor):
         self.form.addWidget(self.swing)
         self.form.addWidget(
             label(
-                "层板参考净跨为 0 时关闭跨度提醒。阈值由使用者按项目调整，不能据此判断承载力。开门按正面外缘铰轴每 5° 取样至 90°，其他部件静止。",
+                "层板参考净跨为 0 时关闭跨度提醒。阈值由使用者按项目调整，不能据此判断承载力。门以正面外缘为铰轴，其他部件静止。竖直板件检查连续角度区间，倾斜障碍物另做三维复核。",
                 "note",
                 wrap=True,
             )

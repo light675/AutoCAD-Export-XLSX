@@ -178,6 +178,7 @@ def _cabinet(data, root):
         "notes": report.notes,
         "options": asdict(report.options),
         "findings": [asdict(f) for f in report.findings],
+        "door_travel": [asdict(t) for t in report.travel],
         "contacts": len(report.joints),
         "joints": [asdict(j) for j in report.joints[:5000]],
         "joints_truncated": len(report.joints) > 5000,

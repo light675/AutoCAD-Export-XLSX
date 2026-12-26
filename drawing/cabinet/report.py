@@ -75,6 +75,26 @@ def attach_report(tables, report: Report):
                 "A 指向 B 的法向": " / ".join(f"{v:.4f}" for v in joint.normal),
             }
         )
+
+    def reading(value):
+        return round(value, 6) if value is not None else ""
+
+    for item in report.travel:
+        tables.door_travel.append(
+            {
+                "柜号": item.group,
+                "门板": item.door,
+                "铰链": {"left": "左", "right": "右", "": "未指定"}[item.hinge],
+                "检查终点(°)": item.limit,
+                "结果": item.status,
+                "障碍板件": item.obstacle,
+                "进入(°)": reading(item.entry),
+                "离开(°)": reading(item.exit),
+                "实测(°)": reading(item.witness),
+                "穿入(mm)": reading(item.depth),
+                "未决对象": item.uncertain,
+            }
+        )
     tables.geometry_notes = [{"序号": i, "检查说明": text} for i, text in enumerate(report.notes, 1)]
     for note in report.assembly.notes:
         if not report.assembly.inferred:
@@ -178,7 +198,8 @@ def dashboard(wb, report: Report, source: Path, project=None):
         ("参考跨度", f"{opt.max_span:g} mm" if opt.max_span else "不限制"),
         (
             "门缝 / 开启",
-            f"参考门缝 {opt.door_gap:g} mm，" + ("已标铰链每 5° 检查" if opt.swing else "未查开门"),
+            f"参考门缝 {opt.door_gap:g} mm，"
+            + (f"已标铰链检查至 {opt.max_opening:g}°" if opt.swing else "未查开门"),
         ),
         ("柜体外廓", f"{len(assembly.limits)} / {len(groups)} 组已指定边界"),
     ]
@@ -228,10 +249,15 @@ def dashboard(wb, report: Report, source: Path, project=None):
                 color=TEAL,
                 indent=1,
             )
-    for i, name in enumerate(("三维板件", "三维问题", "接触关系", "检查条件")):
-        a = 1 + i * 3 + (i > 1)
+    for name, a, b in (
+        ("三维板件", 1, 3),
+        ("三维问题", 4, 5),
+        ("接触关系", 6, 8),
+        ("开门轨迹", 9, 10),
+        ("检查条件", 11, 13),
+    ):
         if name in wb.sheetnames:
-            link(span(ws, 20, a, a + 2, name, align="center", bg=MINT, separator=PAPER), name, "A1")
+            link(span(ws, 20, a, b, name, align="center", bg=MINT, separator=PAPER), name, "A1")
     ws.row_dimensions[20].height = 26
     span(
         ws,

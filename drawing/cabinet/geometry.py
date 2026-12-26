@@ -132,37 +132,35 @@ def contact_patch(a: Panel, b: Panel, gap: Separation) -> Patch | None:
     return Patch(area, tuple(add(origin, add(mul(u, x), mul(v, y))) for x, y in points))
 
 
-def opened(panel: Panel, degrees: float) -> Panel:
-    """从柜前观察。铰链轴位于门板正面的左边缘或右边缘，绕世界 Z 轴向外打开。"""
-    if panel.hinge not in ("left", "right") or abs(panel.axes[2][2] - 1) > 1e-6:
+def hinge_axis(panel: Panel):
+    """门轴在正面左缘或右缘。轴不竖直时，水平旋转假设不成立。"""
+    if panel.hinge not in ("left", "right") or math.dist(panel.axes[2], WORLD[2]) > EPS:
         raise ValueError("门扇需在局部 X 方向有宽度、Y 方向有厚度、Z 竖直，并注明左右铰链。")
     side = -1 if panel.hinge == "left" else 1
     pivot = add(
         panel.center, add(mul(panel.axes[0], side * panel.half[0]), mul(panel.axes[1], -panel.half[1]))
     )
+    return pivot, side
+
+
+def opened(panel: Panel, degrees: float) -> Panel:
+    """从柜前观察。铰链轴位于门板正面的左边缘或右边缘，绕世界 Z 轴向外打开。"""
+    pivot, side = hinge_axis(panel)
     x, y, z = sub(panel.center, pivot)
     angle = math.radians(side * degrees)
     c, s = math.cos(angle), math.sin(angle)
     return replace(
         panel,
         center=add(pivot, (c * x - s * y, s * x + c * y, z)),
-        rotation=(0, 0, panel.rotation[2] + side * degrees),
+        rotation=(*panel.rotation[:2], panel.rotation[2] + side * degrees),
     )
 
 
 def first_swing_clash(door: Panel, neighbors: list[Panel], tolerance: float, max_angle=90, step=5):
-    """按离散角度检查柜门与静止板件。返回首个检测到的角度，无法证明整个行程无碰撞。"""
-    targets = [p for p in neighbors if p.code != door.code]
-    for degrees in range(step, max_angle + 1, step):
-        moved = opened(door, degrees)
-        for other in targets:
-            if any(
-                moved.bounds.low[k] >= other.bounds.high[k] - tolerance
-                or other.bounds.low[k] >= moved.bounds.high[k] - tolerance
-                for k in range(3)
-            ):
-                continue
-            gap = separation(moved, other)
-            if gap.distance < -tolerance - EPS:
-                return degrees, other, -gap.distance
+    """返回首个碰撞区间内确实相交的角度、对应障碍物和穿入量。step 只影响示例角度。"""
+    from .swing import sweep
+
+    hit = sweep(door, neighbors, tolerance, max_angle, step=step).hit
+    if hit:
+        return hit.witness, hit.other, hit.depth
     return None

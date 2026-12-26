@@ -33,6 +33,7 @@ class Canvas(QWidget):
         self.show_back = True
         self.spread = 0
         self.swing = 0
+        self.moving_door = None
         self.down = None
         self.refine = QTimer(self)
         self.refine.setSingleShot(True)
@@ -69,6 +70,7 @@ class Canvas(QWidget):
             show_back=self.show_back,
             spread=self.spread,
             swing=self.swing,
+            moving_door=self.moving_door,
         )
         data = self.view.image.tobytes()
         self.image = QImage(data, w, h, w * 3, QImage.Format_RGB888).copy()

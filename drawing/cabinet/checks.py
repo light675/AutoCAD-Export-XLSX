@@ -9,9 +9,10 @@ import math
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from .geometry import Patch, candidates, coincident, contact_patch, first_swing_clash, separation
+from .geometry import Patch, candidates, coincident, contact_patch, separation
 from .math3d import EPS, Vector, dot, mul, sub
 from .model import Assembly, Bounds, Panel
+from .swing import sweep
 
 MAX_PAIRS = 1_000_000
 MAX_FINDINGS = 10000
@@ -25,6 +26,7 @@ class Options:
     door_gap: float = 1.5
     min_contact: float = 10.0
     swing: bool = True
+    max_opening: float = 90.0
 
     def __post_init__(self):
         for key, value in (
@@ -36,6 +38,8 @@ class Options:
         ):
             if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1e7:
                 raise ValueError(f"{key}应为有限的非负数。")
+        if type(self.max_opening) not in (int, float) or not 1 <= self.max_opening <= 180:
+            raise ValueError("开门终点应在 1° 到 180° 之间。")
         if not isinstance(self.swing, bool):
             raise ValueError("开门检查选项必须为布尔值。")
 
@@ -49,6 +53,21 @@ class Finding:
     detail: str
     value: float | None = None
     unit: str = "mm"
+
+
+@dataclass(frozen=True)
+class Travel:
+    group: str
+    door: str
+    hinge: str
+    limit: float
+    status: str
+    obstacle: str = ""
+    entry: float | None = None
+    exit: float | None = None
+    witness: float | None = None
+    depth: float | None = None
+    uncertain: int = 0
 
 
 @dataclass(frozen=True)
@@ -72,6 +91,7 @@ class Report:
     joints: list[Joint] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     pairs: int = 0
+    travel: list[Travel] = field(default_factory=list)
 
     def issue(self, severity, title, panel: Panel, detail, other: Panel | None = None, value=None, unit="mm"):
         codes = (panel.code, other.code) if other else (panel.code,)
@@ -99,15 +119,15 @@ def _check_group(panels: list[Panel], limits: Bounds | None, report: Report):
     floor = limits.low[2] if limits else min(p.bounds.low[2] for p in (base or panels))
     edges = defaultdict(list)
     supports = defaultdict(list)
-    inspected_doors = []
+    doors = []
     excluded = set()
     if len(panels) == 1:
         report.issue("提示", "仅有单件", panels[0], "缺少相邻板件，无法判断完整装配关系。")
     for p in panels:
         if limits:
             _bounds(p, limits, report)
-        if p.kind == "door" and p.hinge and opt.swing:
-            inspected_doors.append(p)
+        if p.kind == "door":
+            doors.append(p)
     for a, b in candidates(panels, max(opt.joint_gap, opt.door_gap, opt.tolerance)):
         report.pairs += 1
         if report.pairs > MAX_PAIRS:
@@ -134,7 +154,11 @@ def _check_group(panels: list[Panel], limits: Bounds | None, report: Report):
         if patch is None or patch.area < opt.min_contact:
             continue
         if "door" in (a.kind, b.kind):
-            if a.kind == b.kind and distance < opt.door_gap - EPS and abs(gap.normal[1]) < 0.5:
+            if (
+                a.kind == b.kind
+                and distance < opt.door_gap - EPS
+                and all(abs(dot(gap.normal, p.axes[1])) < 0.5 for p in (a, b))
+            ):
                 report.issue(
                     "中",
                     "门缝偏小",
@@ -155,27 +179,71 @@ def _check_group(panels: list[Panel], limits: Bounds | None, report: Report):
     for p in base:
         if p.kind == "shelf" and p.code not in excluded:
             _shelf(p, supports[p.code], report)
-    if inspected_doors:
+    if doors:
+        _doors(doors, panels, report)
+
+
+def _doors(doors, panels, report):
+    opt = report.options
+    count = sum(bool(p.hinge) for p in doors)
+    if not opt.swing:
+        report.notes.append(f"{doors[0].group} 的开门检查已关闭。")
+    elif count:
         report.notes.append(
-            f"{panels[0].group} 的 {len(inspected_doors)} 扇门按门正面边缘为铰轴，每 5° 检查至 90°，其余板件静止。"
+            f"{doors[0].group} 有 {count} 扇门指定铰链。按门正面边缘为轴逐扇检查到 {opt.max_opening:g}°，其他板件静止。每扇列出先遇到的一件障碍物。"
         )
-        for door in inspected_doors:
-            try:
-                blocked = first_swing_clash(door, panels, opt.tolerance)
-            except ValueError as exc:
-                report.issue("提示", "铰轴未确定", door, str(exc))
-                continue
-            if blocked:
-                degrees, obstacle, depth = blocked
-                report.issue(
-                    "高",
-                    "开门干涉",
-                    door,
-                    f"在 {degrees}° 首次检测到干涉，穿入约 {depth:.2f} mm。请结合实际五金复核。",
-                    obstacle,
-                    degrees,
-                    "°",
+    if opt.swing and count < len(doors):
+        report.notes.append(
+            f"{doors[0].group} 另有 {len(doors) - count} 扇门缺少左右铰链信息，未检查开启路径。"
+        )
+    tilted = False
+    for door in doors:
+        key = (door.group, door.code, door.hinge, opt.max_opening)
+        if not opt.swing or not door.hinge:
+            report.travel.append(Travel(*key, "未启用" if not opt.swing else "未指定铰链"))
+            continue
+        try:
+            result = sweep(door, panels, opt.tolerance, opt.max_opening)
+        except ValueError as exc:
+            report.issue("提示", "铰轴未确定", door, str(exc))
+            report.travel.append(Travel(*key, "铰轴未确定"))
+            continue
+        tilted |= bool(result.oblique)
+        if result.uncertain:
+            report.issue(
+                "提示",
+                "开门路径待核",
+                door,
+                f"{result.uncertain} 个障碍物存在未决角度区间，请结合实际铰链复核。",
+            )
+        hit = result.hit
+        if hit:
+            if hit.end is None:
+                span = "斜板实测"
+            else:
+                span = f"约 {hit.start:.3f}° 至 {hit.end:.3f}°"
+            detail = f"{span}。{hit.witness:.3f}° 时穿入约 {hit.depth:.2f} mm。"
+            report.issue("高", "开门干涉", door, detail, hit.other, hit.start, "°")
+            report.travel.append(
+                Travel(
+                    *key,
+                    "发现干涉",
+                    hit.other.code,
+                    hit.start if hit.end is not None else None,
+                    hit.end,
+                    hit.witness,
+                    hit.depth,
+                    result.uncertain,
                 )
+            )
+        else:
+            report.travel.append(
+                Travel(*key, "待人工核对" if result.uncertain else "未发现干涉", uncertain=result.uncertain)
+            )
+    if tilted:
+        report.notes.append(
+            "斜置板件受边叉积方向影响，按分离轴自适应细分。仅报告实际检测出干涉的角度，区间起止留空。"
+        )
 
 
 def _bounds(panel: Panel, limits: Bounds, report: Report):

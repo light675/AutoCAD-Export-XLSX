@@ -20,6 +20,7 @@ IGNORE_TITLES = {
     "核查清单",
     "补名记录",
     "接触关系",
+    "开门轨迹",
     "三维问题",
 }
 TOTALS = re.compile(r"^(小计|总计|合计|安装费|运费|含税|大写|subtotal|total)(?:$|[ ：:（(])", re.IGNORECASE)

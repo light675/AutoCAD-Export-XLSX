@@ -120,6 +120,7 @@ def render(
     show_back=True,
     spread: float = 0,
     swing: float = 0,
+    moving_door: str | None = None,
     grid: bool = True,
 ) -> View:
     if not panels or not (0 < width <= 4000 and 0 < height <= 4000):
@@ -133,7 +134,7 @@ def render(
     for i, panel in enumerate(panels):
         if panel.kind == "door" and not show_doors or panel.kind == "back" and not show_back:
             continue
-        if panel.kind == "door" and panel.hinge and swing:
+        if panel.kind == "door" and panel.hinge and swing and moving_door in (None, panel.code):
             try:
                 panel = opened(panel, swing)
             except ValueError:

@@ -488,6 +488,7 @@ class ExportTables:
     panels: list[dict] = field(default_factory=list)
     geometry: list[dict] = field(default_factory=list)
     contacts: list[dict] = field(default_factory=list)
+    door_travel: list[dict] = field(default_factory=list)
     geometry_notes: list[dict] = field(default_factory=list)
     cabinet: CabinetReport | None = None
     locator: bytes = field(default=b"", repr=False)
