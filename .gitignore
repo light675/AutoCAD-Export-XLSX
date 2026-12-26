@@ -44,6 +44,12 @@ company.json
 !docs/desktop-review.png
 !docs/desktop-quote.png
 !docs/desktop-overview.png
+!docs/wood-plan.png
+!docs/wood-delivery.png
+!docs/wood-dwg.png
+!docs/scan-review.png
+!docs/cabinet-check.png
+!docs/customer-offer.png
 
 # 扫描源、模型与仅限本机的配置
 *.tiff
