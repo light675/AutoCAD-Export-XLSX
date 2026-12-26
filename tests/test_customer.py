@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import base64
 import html
+import json
 import math
 import os
 import random
@@ -20,6 +22,8 @@ from openpyxl import load_workbook
 
 from csv_to_quote_xlsx import create_workbook
 from desktop_models import Project
+from drawing.api import export_offer, preview_offer
+from drawing.api.protocol import dispatch
 from drawing.offers.reader import read_offer, verify_snapshot
 from drawing.offers.workbook import export_excel
 from drawing.pipeline import export_to_stage
@@ -63,6 +67,74 @@ class CustomerTests(unittest.TestCase):
                 wb[PRINT][pos] = value
         wb.save(self.path)
         wb.close()
+
+    def test_offer_id_binds_workbook_header_price_and_logo(self):
+        from PIL import Image
+
+        self.prepare([product(0), dict(product(1), 处理="排除")])
+        path = self.tmp / "客户.xlsx"
+        logo = self.tmp / "logo.png"
+        Image.new("RGB", (60, 30), "green").save(logo)
+        info = {"serial": "TEST-01", "project": "展厅", "customer": "示例客户", "issued": "2026-01-01"}
+        options = {"identity": info, "logo": logo}
+        plan = preview_offer(self.path, **options)
+        self.assertEqual(plan["total"], "17.08")
+        self.assertEqual(plan["products"], 1)
+        self.assertEqual(plan["excluded"], 1)
+        self.assertEqual(plan["identity"]["customer"], "示例客户")
+        self.assertEqual(plan["items"][0]["amount"], "17.08")
+        self.assertEqual(len(plan["logo_sha256"]), 64)
+        self.assertNotIn("禁止对外", json.dumps(plan, ensure_ascii=False))
+        approved = {"confirmed": True, "offer_id": plan["offer_id"], **options}
+        for change in ({"confirmed": 1}, {"identity": dict(info, project="已更改")}, {"logo": None}):
+            with self.assertRaises(ValueError):
+                export_offer(self.path, path, **(approved | change))
+        self.assertFalse(path.exists())
+        self.assertEqual(export_offer(self.path, path, **approved), path)
+        book = load_workbook(path)
+        self.assertEqual(book.sheetnames, ["客户报价"])
+        self.assertEqual(len(book.active._images), 1)
+        book.close()
+        Image.new("RGB", (60, 30), "blue").save(logo)
+        with self.assertRaises(ValueError):
+            export_offer(self.path, path, **approved)
+        approved["offer_id"] = preview_offer(self.path, **options)["offer_id"]
+        self.modify({"J10": 22})
+        with self.assertRaises(ValueError):
+            export_offer(self.path, path, **approved)
+
+    def test_offer_protocol_rejects_unclear_confirmation(self):
+        self.prepare([dict(product(0), 单价="0"), dict(product(1), 版本状态="无日期")])
+
+        def invoke(route, body):
+            with tempfile.TemporaryDirectory(dir=self.tmp) as work:
+                return dispatch("/v1/offers/" + route, body, Path(work))
+
+        request = {
+            "file": {"filename": self.path.name, "data": base64.b64encode(self.path.read_bytes()).decode()},
+            "identity": {"note": "仅测试"},
+        }
+        plan = invoke("preview", request)
+        self.assertEqual(plan["pending"], 1)
+        self.assertEqual(plan["zero_amount"], 1)
+        self.assertEqual(plan["total"], "0.00")
+        request.update(confirmed=True, offer_id=plan["offer_id"], format="xlsx")
+        out = invoke("export", request)
+        self.assertEqual(out["offer_id"], plan["offer_id"])
+        self.assertTrue(base64.b64decode(out["file"]["data"]).startswith(b"PK"))
+        for change in (
+            dict(confirmed=0),
+            dict(confirmed=False),
+            dict(identity={"address": "不可使用"}),
+            dict(logo="file.png"),
+            dict(format="xlsm"),
+            dict(offer_id="0" * 64),
+        ):
+            with self.assertRaises(ValueError):
+                invoke("export", request | change)
+        if os.name == "nt" or os.environ.get("CAD_EXPORT_CJK_FONT"):
+            out = invoke("export", request | dict(format="pdf"))
+            self.assertTrue(base64.b64decode(out["file"]["data"]).startswith(b"%PDF"))
 
     def test_customer_copy_is_new_and_self_contained(self):
         self.prepare(

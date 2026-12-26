@@ -10,6 +10,16 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+IDENTITY_LIMITS = {
+    "company": 120,
+    "contact": 100,
+    "customer": 100,
+    "project": 120,
+    "serial": 40,
+    "issued": 24,
+    "note": 300,
+}
+
 
 def trimmed(value, places=6):
     if value is None:
@@ -32,15 +42,7 @@ class Identity:
     def __post_init__(self):
         if not self.issued:
             object.__setattr__(self, "issued", date.today().isoformat())
-        for key, limit in (
-            ("company", 120),
-            ("contact", 100),
-            ("customer", 100),
-            ("project", 120),
-            ("serial", 40),
-            ("issued", 24),
-            ("note", 300),
-        ):
+        for key, limit in IDENTITY_LIMITS.items():
             v = getattr(self, key)
             if not isinstance(v, str) or len(v) > limit or any(ord(c) < 32 and c != "\n" for c in v):
                 raise ValueError("请缩短报价抬头或说明，并移除控制字符。")

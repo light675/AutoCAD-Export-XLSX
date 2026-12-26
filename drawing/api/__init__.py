@@ -15,6 +15,7 @@ from drawing.naming.provider import request_names, safe_rows
 from drawing.naming.report import write_review
 from drawing.naming.save import write_names
 from drawing.naming.suggest import plan_names
+from drawing.offers.delivery import export_offer, preview_offer
 from drawing.scans.types import ScanSettings
 
 from .documents import analyze, export_document, trial_assembly
@@ -25,6 +26,8 @@ __all__ = [
     "VERSION",
     "analyze",
     "export_document",
+    "preview_offer",
+    "export_offer",
     "trial_assembly",
     "ScanSettings",
     "Options",

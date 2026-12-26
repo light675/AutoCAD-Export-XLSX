@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
 
 from desktop_results import open_local
 from desktop_style import button, field, frame, label, labeled, layout
+from drawing.offers.delivery import logo_bytes
 from drawing.offers.model import Identity
 from drawing.offers.pricing import Pricing
 from drawing.offers.reader import read_offer, verify_snapshot
@@ -30,12 +31,6 @@ from drawing.offers.workbook import export_excel
 
 from .offer_preview import Preview
 from .tasks import ReaderJob
-
-
-def _logo(path):
-    from csv_to_quote_xlsx import prepare_logo
-
-    return prepare_logo(path, 144, 60).ref.getvalue()
 
 
 class OfferPage(QWidget):
@@ -305,7 +300,7 @@ class OfferPage(QWidget):
 
     def set_logo(self, path):
         try:
-            self.logo_data = _logo(path) if path else b""
+            self.logo_data = logo_bytes(path) if path else b""
         except Exception as exc:
             self.logo_data = b""
             QMessageBox.warning(self, "未能添加公司标志", str(exc))

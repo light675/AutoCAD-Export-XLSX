@@ -21,6 +21,7 @@ from drawing.naming.source import inspect_table
 from drawing.naming.suggest import plan_names
 from drawing.scans.assets import CHECKSUMS, model_dir
 
+from . import offers
 from .documents import analyze, export_document, trial_assembly
 from .schema import (
     CABINET,
@@ -38,6 +39,8 @@ from .schema import (
 )
 
 POST_ROUTES = {
+    "/v1/offers/preview",
+    "/v1/offers/export",
     "/v1/parse",
     "/v1/export",
     "/v1/names/preview",
@@ -220,6 +223,8 @@ def dispatch(route: str, data: dict, root: Path, model: Config | LocalModel | No
     if route == "/v1/names/suggest":
         return _suggest(data, model)
     handler = {
+        "/v1/offers/preview": offers.preview,
+        "/v1/offers/export": offers.export,
         "/v1/parse": _parse,
         "/v1/export": _export,
         "/v1/names/preview": _preview,

@@ -13,6 +13,7 @@ from drawing.cabinet.layout import Design
 from drawing.cabinet.model import ROLES
 from drawing.cabinet.tryfit import JOINTS
 from drawing.naming.terms import ALLOWED_HINTS
+from drawing.offers.model import IDENTITY_LIMITS
 
 TEXT = {"type": "string"}
 NUMBER = {"type": "number"}
@@ -102,6 +103,38 @@ def definitions():
         "InputFile": obj(upload, upload.keys()),
         "OutputFile": obj({**upload, "sha256": TEXT}, ["filename", "data", "sha256"]),
         "Project": obj(project),
+        "OfferIdentity": obj(
+            {key: {"type": "string", "maxLength": limit} for key, limit in IDENTITY_LIMITS.items()}
+        ),
+        "OfferItem": obj(
+            {
+                "code": TEXT,
+                "name": TEXT,
+                "size_mm": TEXT,
+                "pieces": {"type": ["integer", "null"]},
+                "unit": TEXT,
+                "quantity": TEXT,
+                "price": TEXT,
+                "amount": TEXT,
+                "fee": FLAG,
+            },
+            ["code", "name", "size_mm", "pieces", "unit", "quantity", "price", "amount", "fee"],
+        ),
+        "OfferPreview": obj(
+            {
+                "identity": ref("OfferIdentity"),
+                "offer_id": TEXT,
+                "logo_sha256": {"type": ["string", "null"]},
+                "currency": {"const": "CNY"},
+                "total": TEXT,
+                "items": arr(ref("OfferItem")),
+                **{
+                    key: {"type": "integer"}
+                    for key in ("products", "fees", "pending", "excluded", "zero_amount")
+                },
+            },
+            ["offer_id", "identity", "currency", "total", "items", "pending", "excluded"],
+        ),
         "Assembly": model,
         "AIEntry": obj(
             {
@@ -177,7 +210,28 @@ def specification(port=8765):
     cabinet["dependentSchemas"] = {"trial": {"required": ["file"], "not": {"required": ["unit"]}}}
     export = obj({**source, **project, **edits}, ["file"])
     export["dependentRequired"] = {"changes": ["document_id"], "document_id": ["changes"]}
+    customer = {**source, "identity": ref("OfferIdentity"), "logo": ref("InputFile")}
     operations = {
+        "offers/preview": (
+            "核对客户报价与未计入数量",
+            "previewOffer",
+            obj(customer, ["file"]),
+            ref("OfferPreview"),
+        ),
+        "offers/export": (
+            "确认后输出独立的客户单",
+            "exportOffer",
+            obj(
+                {
+                    **customer,
+                    "format": {"enum": ["xlsx", "pdf"]},
+                    "offer_id": TEXT,
+                    "confirmed": {"const": True},
+                },
+                ["file", "offer_id", "confirmed", "format"],
+            ),
+            obj({**output, "offer_id": TEXT}, ["file", "offer_id"]),
+        ),
         "parse": (
             "解析图纸或表格",
             "parseDocument",
