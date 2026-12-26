@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """将 DXF 的拆单、加工轮廓、图纸目录和材料标注导出为 UTF-8 BOM CSV。"""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """从 CSV 或已解析的 DXF 生成可打印的报价、汇总、明细台账与图纸清单。"""
 
 from __future__ import annotations

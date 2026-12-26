@@ -1,4 +1,6 @@
 @echo off
+rem SPDX-FileCopyrightText: 2026 light675
+rem SPDX-License-Identifier: Apache-2.0
 setlocal
 chcp 65001 >nul
 set "PYTHONUTF8=1"

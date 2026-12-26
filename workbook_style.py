@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """报价和图纸清单共用的排版、打印及输入规则。"""
 
 from __future__ import annotations

@@ -1,5 +1,7 @@
 # AutoCAD 图纸导出 Excel
 
+原作者 [light675](https://github.com/light675) · [Apache License 2.0](LICENSE) · [二次开发与署名](#二次开发与署名)
+
 把全屋定制 **DXF 图纸** 整理成可复核的下料表、报价工作簿和 CSV。也能单独处理已有的下料 CSV。处理在本机完成，导出不需要启动 AutoCAD、Excel 或 WPS。
 
 ## Windows 快速使用
@@ -92,3 +94,13 @@ Windows 入口优先使用项目的 `.venv`，再尝试已安装依赖的 `py -3
 ```bash
 python -m unittest discover -b -s tests
 ```
+
+## 二次开发与署名
+
+本项目由 [light675](https://github.com/light675) 开发，采用 [Apache License 2.0](LICENSE) 开源。**向他人分发基于本项目的二次开发版本时，须保留适用的原作者署名。**
+
+- 随发布版本提供许可证副本，在修改过的文件中显著注明已作修改。
+- 保留源码中适用的版权、专利、商标及署名声明。
+- 将 [NOTICE](NOTICE) 中适用的署名信息以可读形式保留在随附的 NOTICE、源码、文档或软件通常展示第三方声明的位置。最简单的做法是随版本一起提供本项目的 `LICENSE` 和 `NOTICE`。
+
+仅在本地修改而不分发，无需对外发布署名声明。详细条件见 [Apache License 2.0 第 4 条](https://www.apache.org/licenses/LICENSE-2.0)。

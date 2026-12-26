@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """从成排的 CAD 文字和命名块属性恢复表格，不把目录、材料和设备外形计入报价。"""
 
 from __future__ import annotations

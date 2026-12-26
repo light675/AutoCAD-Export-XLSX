@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """识别 CAD 中的拆单文字。保留原始行，无法确认的数量和尺寸交给人工核对。"""
 
 from __future__ import annotations

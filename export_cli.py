@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """一键导出和两个原有命令共用的入口。"""
 
 from __future__ import annotations

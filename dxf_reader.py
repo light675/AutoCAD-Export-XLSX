@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """从模型和布局提取轻量数据。只展开含文字、属性或目标轮廓的本地图块。"""
 
 from __future__ import annotations

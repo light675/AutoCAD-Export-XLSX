@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """把同号的不同图框或无编号的成套板件放在一起复核，默认不参与计价。"""
 
 from __future__ import annotations

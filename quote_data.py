@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """读取不同来源的下料 CSV。标识符始终按文本处理，不猜测缺失的价格。"""
 
 from __future__ import annotations

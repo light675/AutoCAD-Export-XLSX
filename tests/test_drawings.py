@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
 """只用程序生成的几何与虚构记录做回归，不需要客户图纸。"""
 
 import unittest
