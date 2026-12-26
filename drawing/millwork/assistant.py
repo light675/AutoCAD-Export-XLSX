@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 from drawing.ai_transport import Config, ProviderError, complete
@@ -120,7 +120,7 @@ def request_review(config: Config, audit: Audit, *, consent=False):
             raise ProviderError("模型返回了不完整、跨批或重复的板号。意见已丢弃，原始核验表保留。")
         results.extend(notes)
     review = validate_review(audit, identifier, config.model, results)
-    return {"audit_id": identifier, "model": review.model, "notes": [asdict(n) for n in review.notes]}
+    return review.payload()
 
 
 def review_workspace(product: Path, output: Path):

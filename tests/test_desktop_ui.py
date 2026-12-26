@@ -136,6 +136,47 @@ class WindowTests(unittest.TestCase):
         self.assertIsNone(page.sample_view)
         self.assertIsNone(page.sample_dir)
 
+    def test_feedback_drop_and_find_require_matching_delivery_then_preview(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+        from drawing.millwork.evidence import Note, Review
+        from drawing.millwork.find_reviews import FEEDBACK, Candidate
+        from drawing.ui.save_job import SaveJob
+
+        self.w.show_page(7)
+        w = self.w.wood
+        actions = w.ai_review
+        path = self.root / FEEDBACK
+        path.write_text("{}", encoding="utf-8")
+        with patch.object(actions, "import_file") as call, patch.object(QMessageBox, "information") as info:
+            w.drop_files([path])
+            call.assert_not_called()
+            info.assert_called_once()
+            w.product = SimpleNamespace(folder=self.root)
+            w.drop_files([path.parent])
+            call.assert_called_once_with(path)
+        entries = [
+            Candidate(path, Review("a", name, (Note("G0001", "一致", "已核"),))) for name in ("A", "B")
+        ]
+        with (
+            patch.object(SaveJob, "run", return_value=("audit", entries)),
+            patch.object(actions, "save") as preview,
+        ):
+            with patch.object(QInputDialog, "getItem", return_value=("", False)):
+                actions.find()
+            preview.assert_not_called()
+            with patch.object(
+                QInputDialog, "getItem", side_effect=lambda w, t, s, items, *a: (items[1], True)
+            ):
+                actions.find()
+            self.assertEqual(preview.call_args.args[0], entries[1].review.payload())
+            self.assertIsNone(actions.last_review)
+        w.invalidate()
+        w.dirty = False
+
     def test_imported_form_is_tracked_until_intentional_edits(self):
         from drawing.millwork.fields import example
         from drawing.millwork.form import save_json

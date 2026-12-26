@@ -48,6 +48,10 @@ class Review:
     model: str
     notes: tuple[Note, ...]
 
+    def payload(self):
+        """交给复测或 JSON 写入时统一使用数组，避免 asdict 保留元组导致复测失败。"""
+        return {"audit_id": self.audit_id, "model": self.model, "notes": [asdict(n) for n in self.notes]}
+
     def by_code(self):
         return {n.code: n for n in self.notes}
 

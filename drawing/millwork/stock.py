@@ -118,10 +118,22 @@ class Held:
 
 
 @dataclass
-class Sheet:
+class _OpenSheet:
+    """排放时专用的可变工作表。完成后只交付不可变的定位记录。"""
+
     batch: tuple
     free: list[Slot]
     placements: list[Placed] = field(default_factory=list)
+
+    def freeze(self):
+        return Sheet(self.batch, tuple(self.free), tuple(self.placements))
+
+
+@dataclass(frozen=True)
+class Sheet:
+    batch: tuple
+    free: tuple[Slot, ...]
+    placements: tuple[Placed, ...]
 
     @property
     def used(self):
@@ -244,7 +256,7 @@ def _pack(parts, net, gap, order, rule):
                         if best is None or rank < best:
                             best = rank
         if best is None:
-            page = Sheet(blank.batch, [net])
+            page = _OpenSheet(blank.batch, [net])
             pages.append(page)
             w, h, turn = min(variants, key=lambda v: (min(net.w - v[0], net.h - v[1]), v[2]))
             index, i = len(pages) - 1, 0
@@ -316,7 +328,7 @@ def simulate(plan: Plan, options: StockOptions, *, notes=None):
                 batches[row.batch].append((row, variants))
     sheets = []
     for _, items in sorted(batches.items()):
-        sheets.extend(_best(items, net, _ticks(options.kerf)))
+        sheets.extend(s.freeze() for s in _best(items, net, _ticks(options.kerf)))
     trial = Trial(plan, options, tuple(sheets), tuple(held), notes is not None)
     trial.verify()
     return trial

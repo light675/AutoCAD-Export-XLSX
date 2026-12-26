@@ -30,8 +30,15 @@ class StockPreview:
 
     def verify(self):
         folder = self.source.folder
-        if _stamp(folder / "出图记录.json") != self.version or reopen_delivery(folder)[1] != self.source:
+        if _stamp(folder / "出图记录.json") != self.version:
             raise ValueError("成品已发生变化，请重新打开成品试算。")
+        plan, job = reopen_delivery(folder)
+        if (
+            job != self.source
+            or plan.project != self.layout.plan.project
+            or plan.pieces != self.layout.plan.pieces
+        ):
+            raise ValueError("成品或试排参数已发生变化，请重新打开成品试算。")
 
     def save(self, output: Path):
         self.verify()

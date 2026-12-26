@@ -8,7 +8,7 @@ from __future__ import annotations
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox
 
 from desktop_style import button
 from drawing.millwork.assistant import batches, request_review, review_workspace
@@ -29,6 +29,7 @@ class ReviewActions:
         self.control = button("AI 复核")
         menu = QMenu(self.control)
         menu.addAction("交给 MCP 客户端", self.prepare_workspace)
+        menu.addAction("查找本套图的复核意见", self.find)
         menu.addAction("导入 MCP 复核意见", self.open_feedback)
         menu.addAction("使用现有 AI 服务", self.request)
         menu.addSeparator()
@@ -42,6 +43,7 @@ class ReviewActions:
         self.product = None
         self.inflight = None
         self.last_directory = None
+        self.workspace = None
         self.last_review = None
         self.latest.setEnabled(False)
         self.report.setEnabled(False)
@@ -70,7 +72,7 @@ class ReviewActions:
             w, review_workspace, w.product.folder, w.owner.output, caption="复制本次成品图并逐份校验…"
         ).run()
         if target:
-            self.last_directory = target
+            self.workspace = self.last_directory = target
             Connection(w, target, review=True).exec()
 
     def preview(self):
@@ -80,6 +82,46 @@ class ReviewActions:
             popup = FeedbackDialog(self.page, *self.last_review, preview=False)
             popup.exec()
             popup.deleteLater()
+
+    def find(self):
+        from drawing.millwork.find_reviews import find_reviews
+
+        w = self.page
+        if not w.product:
+            return
+        root = w.product.folder
+        result = SaveJob(
+            w,
+            find_reviews,
+            root,
+            w.owner.output,
+            self.workspace,
+            caption="查找复核意见，重新测量本套 DXF 和 DWG…",
+        ).run()
+        if not result:
+            return
+        audit, matches = result
+        if not matches:
+            reason = "找到的意见与本次实测不匹配或内容不完整。" if audit else "没有找到已完成的复核意见。"
+            QMessageBox.information(
+                w,
+                "未找到对应意见",
+                reason
+                + "\n请检查 MCP 是否已提交完整结果。其他目录或较早的意见可点「导入 MCP 复核意见」，也可直接拖入 AI复核意见.json。",
+            )
+            return
+        chosen = matches[0]
+        if len(matches) > 1:
+            labels = [f"{i}    {item.label}" for i, item in enumerate(matches, 1)]
+            text, ok = QInputDialog.getItem(
+                w, "选择复核意见", "找到多份与本套图纸匹配的意见，请选择一份查看。", labels, 0, False
+            )
+            if not ok:
+                return
+            chosen = matches[labels.index(text)]
+        self.last_directory = chosen.path.parent
+        files = root / DRAWING_DXF, root / DRAWING_DWG
+        self.save(chosen.review.payload(), files, w.owner.output, audit)
 
     def open_feedback(self):
         folder = self.last_directory or self.page.owner.output

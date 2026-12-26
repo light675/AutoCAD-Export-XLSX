@@ -103,6 +103,20 @@ class MillworkQuoteTests(unittest.TestCase):
             preview.save(self.output)
         self.assertEqual(len(list(self.output.iterdir())), 1)
 
+    def test_stock_preview_keeps_workbook_consistent_with_pdf(self):
+        from drawing.api import StockOptions, preview_stock
+
+        preview = preview_stock(self.input, StockOptions(3.2, 5))
+        page = preview.layout.sheets[0]
+        with self.assertRaises(AttributeError):
+            page.placements = page.placements[::-1]
+        with self.assertRaises(AttributeError):
+            page.free.clear()
+        preview.layout.plan.project["stock_length"] += 25
+        with self.assertRaisesRegex(ValueError, "变化"):
+            preview.save(self.output)
+        self.assertFalse(self.output.exists())
+
     def test_prices_and_carry_over(self):
         before = {p.name: _stamp(p) for p in self.input.iterdir()}
         estimate = quote_delivery(self.input, self.output, rates=RATES, brief_id=self.plan.brief.digest)

@@ -324,9 +324,19 @@ class WoodPage(QWidget):
 
     def drop_files(self, paths):
         if len(paths) != 1:
-            QMessageBox.information(self, "导入需求书", "请只选择一份需求书或一个试画目录。")
+            QMessageBox.information(
+                self, "导入需求书", "请只选择一份需求书、试画目录、成品目录或 AI 复核意见。"
+            )
             return
+        from drawing.millwork.find_reviews import FEEDBACK
+
         path = Path(paths[0])
+        if path.name == FEEDBACK or (path.is_dir() and (path / FEEDBACK).is_file()):
+            if not self.product:
+                QMessageBox.information(self, "请先打开成品", "请先打开对应的全屋出图目录，再拖入复核意见。")
+            else:
+                self.ai_review.import_file(path / FEEDBACK if path.is_dir() else path)
+            return
         if path.name == "出图记录.json" or (path.is_dir() and (path / "出图记录.json").is_file()):
             self.load_product(path if path.is_dir() else path.parent)
             return
@@ -614,8 +624,6 @@ class WoodPage(QWidget):
 
     def measure_current(self):
         """只测当前成品，避免在文件对话框误选其他版本。外部副本仍从更多菜单进入。"""
-        from dataclasses import asdict
-
         from drawing.millwork.archive import remeasure_delivery
 
         if not self.product:
@@ -625,7 +633,7 @@ class WoodPage(QWidget):
             remeasure_delivery,
             self.product,
             self.owner.output,
-            review=asdict(previous[1]) if previous else None,
+            review=previous[1].payload() if previous else None,
         )
         checked = SaveJob(self, operation, caption="重开本套 DWG，复测轮廓、实体与标注…").run()
         if checked:

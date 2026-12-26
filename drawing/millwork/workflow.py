@@ -386,7 +386,7 @@ def measure_and_save(dxf, dwg, output, *, review=None, include_project=False):
     with stage(output, "成品复核") as (folder, dest):
         Report(audit, plan=plan, review=opinion, reviewer=reviewer).save(folder)
         if opinion:
-            _dump(folder / "AI复核意见.json", asdict(opinion))
+            _dump(folder / "AI复核意见.json", opinion.payload())
         if (audit.dxf_id, audit.dwg_id) != tuple(_fingerprint(p).hex() for p in (dxf, dwg)):
             raise ValueError("保存时图纸发生变化，请使用最新版本重新测量。")
     job = _job(dest, "已记录 AI 意见" if opinion else "已重新测量", plan, audit=audit)

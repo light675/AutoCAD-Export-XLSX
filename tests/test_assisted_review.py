@@ -166,6 +166,56 @@ class AssistedReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "重复"):
             read_feedback(path)
 
+    def test_find_remeasures_rejects_stale_and_incomplete_and_supports_roundtrip(self):
+        from drawing.mcp.workspace import FOLDER
+        from drawing.millwork.find_reviews import FEEDBACK, find_reviews
+        from drawing.millwork.workflow import stage
+
+        with patch("drawing.millwork.assistant.complete", side_effect=answers):
+            raw = request_review(self.cfg, self.audit, consent=True)
+        workspace = review_workspace(self.input, self.output)
+
+        def write(folder, data):
+            with stage(folder, "成品复核") as (temp, dest):
+                (temp / FEEDBACK).write_text(json.dumps(data), encoding="utf-8")
+            return dest
+
+        for bad in ({"notes": []}, {**raw, "audit_id": "old"}, {**raw, "notes": raw["notes"][1:]}):
+            write(self.output, bad)
+        write(self.root / "其他项目", raw)
+        (workspace / FEEDBACK).write_text(json.dumps(raw), encoding="utf-8")
+        with patch("drawing.millwork.find_reviews.inspect_pair", return_value=self.audit) as measure:
+            self.assertEqual(find_reviews(self.input, self.output, workspace), (self.audit, ()))
+            measure.assert_called_once_with(*self.files)
+            place = write(workspace / FOLDER, raw)
+            audit, matches = find_reviews(self.input, self.output)
+            self.assertEqual(len(matches), 1)
+            entry = matches[0]
+            self.assertEqual(entry.path, place / FEEDBACK)
+            self.assertIn(self.cfg.model, entry.label)
+            # 桌面再次测量必须能回用刚预览的同一批意见。
+            with patch("drawing.millwork.workflow.inspect_pair", return_value=audit):
+                job = review_pair(
+                    *self.files, self.output, review=entry.review.payload(), include_project=True
+                )
+                self.assertEqual(job.verification["结论冲突"], 1)
+            write(self.input.parent, {**raw, "model": "另一批"})
+            _, found = find_reviews(self.input, self.output, workspace)
+            self.assertCountEqual([i.review.model for i in found], [self.cfg.model, "另一批"])
+            self.audit.dwg_id = "f" * 64
+            self.assertEqual(find_reviews(self.input, self.output)[1], ())
+
+    def test_find_does_not_read_foreign_files_or_start_cad_without_results(self):
+        from drawing.millwork.find_reviews import FEEDBACK, find_reviews
+
+        for name in ["临时拷贝", "成品复核_其他客户", "分批复核_20261225_212222_abcddcba"]:
+            target = self.output / name
+            target.mkdir(parents=True)
+            (target / FEEDBACK).write_text("{}", encoding="utf-8")
+        with patch("drawing.millwork.find_reviews.inspect_pair") as measure:
+            self.assertEqual(find_reviews(self.input, self.output), (None, ()))
+            measure.assert_not_called()
+
     def test_copies_only_the_two_drawings(self):
         (self.input / "客户资料.txt").write_text("示例", encoding="utf-8")
         first = review_workspace(self.input, self.output)

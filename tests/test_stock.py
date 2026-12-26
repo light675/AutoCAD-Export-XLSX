@@ -73,26 +73,32 @@ class StockTests(unittest.TestCase):
         ]
         trial = simulate(plan, StockOptions(0, 0))
         self.assertEqual(len(trial.sheets), 3)
-        trial.sheets[0].batch = trial.sheets[1].batch
+        wrong = replace(trial.sheets[0], batch=trial.sheets[1].batch)
         with self.assertRaisesRegex(ValueError, "材"):
-            trial.verify()
+            replace(trial, sheets=(wrong, *trial.sheets[1:])).verify()
 
     def test_changed_geometry_and_missing_repeated_board_block_publication(self):
         trial = simulate(fixture([(200, 130, 3)]), StockOptions(3.2, 5))
-        rows = trial.sheets[0].placements
+        sheet = trial.sheets[0]
+        rows = list(sheet.placements)
         first = rows[0]
+
+        def verify_edit():
+            dirty = replace(sheet, placements=tuple(rows))
+            replace(trial, sheets=(dirty, *trial.sheets[1:])).verify()
+
         rows[0] = replace(first, box=rows[1].box)
         with self.assertRaisesRegex(ValueError, "重叠"):
-            trial.verify()
+            verify_edit()
         rows[0] = replace(first, box=replace(first.box, x=0))
         with self.assertRaisesRegex(ValueError, "净板边界"):
-            trial.verify()
+            verify_edit()
         rows[0] = replace(first, rotated=True)
         with self.assertRaisesRegex(ValueError, "不能旋转"):
-            trial.verify()
+            verify_edit()
         rows.pop(0)
         with self.assertRaisesRegex(ValueError, "漏件"):
-            trial.verify()
+            verify_edit()
 
     def test_options(self):
         for args in (
