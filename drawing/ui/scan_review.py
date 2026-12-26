@@ -101,12 +101,14 @@ class SheetImage(QGraphicsView):
         self.setFrameShape(QFrame.NoFrame)
         self.setMinimumHeight(100)
         self.mark = None
+        self.references = []
         self.follow = True
 
     def load(self, path: Path, page):
         pixmap = QPixmap(str(path))
         if pixmap.isNull():
             raise ValueError("预览图片已移动或无法打开，请重新导出扫描件。")
+        self.references.clear()
         self.scene().clear()
         self.scene().addPixmap(pixmap)
         self.setSceneRect(QRectF(pixmap.rect()))
@@ -116,14 +118,25 @@ class SheetImage(QGraphicsView):
         self.mark = self.scene().addRect(QRectF(), pen, QColor(24, 193, 138, 36))
         self.fit()
 
-    def focus_line(self, info):
-        bounds = QRectF(
+    def box(self, info):
+        return QRectF(
             info["左"] * self.sx,
             info["上"] * self.sy,
             (info["右"] - info["左"]) * self.sx,
             (info["下"] - info["上"]) * self.sy,
         )
-        self.mark.setRect(bounds.adjusted(-3, -3, 3, 3))
+
+    def focus_line(self, info, links=()):
+        for item in self.references:
+            self.scene().removeItem(item)
+        self.references.clear()
+        pen = QPen(QColor("#2366BC"), 2)
+        pen.setStyle(Qt.DashLine)
+        pen.setCosmetic(True)
+        for link in links:
+            item = self.scene().addRect(self.box(link).adjusted(-2, -2, 2, 2), pen, QColor(54, 121, 210, 27))
+            self.references.append(item)
+        self.mark.setRect(self.box(info).adjusted(-3, -3, 3, 3))
         if not self.follow:
             self.ensureVisible(self.mark, 8, 12)
 
@@ -136,6 +149,8 @@ class SheetImage(QGraphicsView):
         if self.mark:
             bounds = self.mark.rect()
             gap = max(15, bounds.height() * 1.4)
+            for mark in self.references:
+                bounds = bounds.united(mark.rect())
             self.fitInView(bounds.adjusted(-gap, -gap, gap, gap), Qt.KeepAspectRatio)
             self.follow = False
 
@@ -259,11 +274,17 @@ class ScanDialog(QDialog):
             self.score.clear()
             return
         entry = self.review.lines[key]
-        self.image.focus_line(entry)
+        keys = entry.get("关联标注", "").split("、")
+        links = [
+            self.review.lines[k]
+            for k in keys
+            if k in self.review.lines and self.review.lines[k]["页码"] == entry["页码"]
+        ]
+        self.image.focus_line(entry, links)
         score = entry.get("置信度")
         self.score.setText("PDF 文字层" if score is None else f"最低分 {score:.1%}")
         hint = entry.get("核查提示") or "双击明细可修正。仅将已核对的行标为计入，修改后需再次确认。"
-        self.tip.setText(hint)
+        self.tip.setText(("蓝框为关联标注，绿框为当前明细。  " if links else "") + hint)
         row = self.table.currentIndex().row()
         if row >= 0 and self.model.rows[row]["图框ID"] == key:
             return

@@ -90,6 +90,7 @@ class ScanPage:
     warnings: list[str] = field(default_factory=list)
     preview: str = ""
     native: bool = False
+    dividers: list[tuple[int, int, int]] | None = field(default_factory=list)
 
     @property
     def label(self) -> str:

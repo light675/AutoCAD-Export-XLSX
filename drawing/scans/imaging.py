@@ -201,3 +201,24 @@ def _duplicate(a: Region, b: Region) -> bool:
         return False
     overlap = width * height
     return overlap > 0.78 * min(a.area, b.area) or overlap > 0.36 * (a.area + b.area)
+
+
+def horizontal_dividers(gray: np.ndarray) -> list[tuple[int, int, int]] | None:
+    """扫描行间的长实线，供跨行关联避开相邻图框和单元格，坐标基于已摆正原图。"""
+    if gray.ndim != 2:
+        raise ValueError("分隔线检测需要灰度图。")
+    h, w = gray.shape
+    if np.median(gray[::8, ::8]) < 100:
+        gray = cv2.bitwise_not(gray)
+    mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
+    length = max(45, min(160, w // 28))
+    ink = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (length, 1)))
+    contours, _ = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if len(contours) > 1800:
+        return None
+    lines = []
+    for contour in contours:
+        x, y, width, height = cv2.boundingRect(contour)
+        if height <= max(12, h // 100):
+            lines.append((x, y + height // 2, x + width))
+    return lines

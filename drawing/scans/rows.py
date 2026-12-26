@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 from statistics import median
@@ -15,6 +16,7 @@ from drawing.columns import DIMS, Field, dimension_header, identify
 from quote_data import expand_spec, number
 
 from .columns import sections
+from .spacing import merged_quantities
 from .types import Word
 
 
@@ -25,6 +27,8 @@ class Reading:
     rows: list[dict]
     warning: str = ""
     pair: dict | None = None
+    context: tuple[int, ...] = ()
+    inferred: str = ""
 
     @property
     def raw(self):
@@ -42,6 +46,31 @@ class Reading:
             max(w.x2 for w in self.words),
             max(w.y2 for w in self.words),
         )
+
+
+def without_fragments(words: list[Word]) -> list[Word]:
+    """切片边缘偶尔会单独识别出长串中的尾字。必须同时满足文字和空间包含关系。"""
+    buckets = defaultdict(list)
+    retained = []
+    for word in sorted(words, key=lambda w: (-w.width, -w.score)):
+        value = "".join(unicodedata.normalize("NFKC", word.text).split())
+        candidates = (
+            item for key in range(int(word.cy // 48) - 1, int(word.cy // 48) + 2) for item in buckets[key]
+        )
+        for other, text in candidates:
+            if (
+                not value
+                or value not in text
+                or abs(word.cy - other.cy) > min(word.height, other.height) * 0.3
+            ):
+                continue
+            overlap = min(word.x2, other.x2) - max(word.x1, other.x1)
+            if overlap > 0.75 * word.width and 0.5 * other.height <= word.height <= 1.8 * other.height:
+                break
+        else:
+            retained.append(word)
+            buckets[int(word.cy // 48)].append((word, value))
+    return sorted(retained, key=lambda w: (w.cy, w.cx))
 
 
 def lines(words: list[Word]) -> list[list[Word]]:
@@ -130,6 +159,8 @@ def _structured(row: list[Word], header) -> Reading | None:
 
 def _free(row: list[Word]) -> Reading:
     raw = " ".join(w.text for w in row)
+    if merged_quantities(raw):
+        return Reading(row, "原文", [], "多段尺寸和件数可能连写，未拆分数字，请对照原图补录")
     parsed, rejected = parse_block_cutlist(raw)
     if parsed:
         result = []

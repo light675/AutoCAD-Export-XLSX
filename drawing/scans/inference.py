@@ -14,6 +14,7 @@ import onnxruntime as ort
 
 from .assets import CLASSIFIER, DETECTOR, RECOGNIZER, checked_model
 from .imaging import Region, join_edges, rotate, suppress, tiles
+from .spacing import merged_quantities, separate
 from .types import MAX_BOXES, Progress, Word
 
 
@@ -137,6 +138,13 @@ class OfflineOCR:
         return angle
 
     def recognize(self, img, boxes: list[Region], progress: Progress = lambda _: None) -> list[Word]:
+        words = self._recognize(img, boxes, progress)
+        for index, word in enumerate(words):
+            if merged_quantities(word.text):
+                words[index] = separate(word, img, self._recognize)
+        return words
+
+    def _recognize(self, img, boxes, progress=lambda _: None):
         pairs = []
         for b in boxes:
             crop = b.pixels(img)

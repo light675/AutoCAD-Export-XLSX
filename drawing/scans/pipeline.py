@@ -8,8 +8,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from .context import link_titles
 from .pages import frames
-from .rows import readings
+from .rows import readings, without_fragments
 from .types import MAX_TOTAL_BOXES, Progress, ScanPage, ScanSettings
 
 
@@ -21,12 +22,20 @@ def append_page(tables, page: ScanPage, threshold: float = 0.85) -> None:
     from export_factory_csv import add_issue
 
     found = low = 0
-    for n, entry in enumerate(readings(page.words), 1):
+    words = page.words if page.native else without_fragments(page.words)
+    entries = readings(words)
+    if page.dividers is not None:
+        link_titles(entries, page.dividers)
+    for n, entry in enumerate(entries, 1):
         anchor = f"P{page.number:03d}-{n:04d}"
         score = entry.confidence
         low_score = not page.native and score < threshold
         low += int(low_score)
         warning = "，".join(filter(None, ["低置信度" if low_score else "", entry.warning]))
+        links = [f"P{page.number:03d}-{i:04d}" for i in entry.context]
+        if links:
+            hint = f"{entry.inferred}参考上方标注，需核对 " + "、".join(links)
+            warning = "，".join(filter(None, [warning, hint]))
         evidence = {"定位号": anchor, "页码": page.number}
         tables.ocr_lines.append(
             {
@@ -35,6 +44,7 @@ def append_page(tables, page: ScanPage, threshold: float = 0.85) -> None:
                 "识别原文": entry.raw,
                 "置信度": None if page.native else score,
                 "核查提示": warning,
+                "关联标注": "、".join(links),
                 **_record(entry.bounds),
             }
         )
@@ -103,7 +113,7 @@ def append_page(tables, page: ScanPage, threshold: float = 0.85) -> None:
             "页码": page.number,
             "读取方式": "PDF 文字层" if page.native else "离线 OCR",
             "明细": found,
-            "文字框": len(page.words),
+            "文字框": len(words),
             "低分行": low,
             "旋转": page.rotation,
             "纠偏": page.deskew,
@@ -119,7 +129,7 @@ def read_page(pil, page_num, settings, engine, preview_dir=None, progress=lambda
     import cv2
     from PIL import Image
 
-    from .imaging import clear_rules, normalize, rotate
+    from .imaging import clear_rules, horizontal_dividers, normalize, rotate
 
     clockwise = 0 if settings.rotation == "auto" else int(settings.rotation)
     original, angle = normalize(pil, clockwise)
@@ -140,6 +150,7 @@ def read_page(pil, page_num, settings, engine, preview_dir=None, progress=lambda
     words = engine.recognize(image, boxes, progress)
     h, w = image.shape[:2]
     page = ScanPage(page_num, w, h, words, clockwise, angle)
+    page.dividers = horizontal_dividers(cv2.cvtColor(original, cv2.COLOR_BGR2GRAY))
     if any(b.clipped for b in boxes):
         page.warnings.append("部分标注靠近分块边缘，请核查是否截断")
     if preview_dir is not None:
@@ -154,6 +165,17 @@ def _preview(page, image, folder):
     page.preview = f"page-{page.number:04d}.jpg"
     image.thumbnail((3200, 3200), Image.Resampling.LANCZOS)
     image.save(folder / page.preview, quality=93, subsampling=0)
+
+
+def _dividers(image):
+    try:
+        import numpy as np
+
+        from .imaging import horizontal_dividers
+    except ImportError:
+        # 仅安装 PDF 依赖时可以直接读取文字，跳过跨行补全。
+        return None
+    return horizontal_dividers(np.asarray(image.convert("L")))
 
 
 def _engine():
@@ -185,7 +207,7 @@ def analyze_scan(
 
         if native:
             message("直接读取 PDF 文字与位置")
-            page = ScanPage(n, image.width, image.height, native, native=True)
+            page = ScanPage(n, image.width, image.height, native, native=True, dividers=_dividers(image))
             if preview_dir is not None:
                 _preview(page, image, preview_dir)
         else:
