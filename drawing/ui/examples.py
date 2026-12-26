@@ -34,6 +34,7 @@ class Gallery(QDialog):
             ("dxf", "图纸核查与报价", "添加 DXF，查看同号冲突、漏写数量和复尺提示。", "file"),
             ("scan", "扫描图纸识别", "添加一张扫描表，导出后逐行对照原图纠错。", "checks"),
             ("cabinet", "三维柜体检查", "打开 16 块板组成的双列柜，定位故意错位的层板。", "cube"),
+            ("trial", "用切料表试拼", "用两组书柜对照接法，找出偏长的顶板。", "cube"),
             ("names", "给已有表格补名", "对照一份参考表，试着补齐 Excel 中缺少的名称。", "rename"),
         ):
             card = frame()
@@ -85,6 +86,9 @@ def activate(owner, kind: str):
     if kind == "scan":
         owner.sources.append([root / examples.IMAGE])
         owner.subtitle.setText("点击「检查并导出」，在核查结果中选择「对照原图」。样例共有五行。")
+    elif kind == "trial":
+        owner.sources.append([root / examples.TRIAL])
+        owner.subtitle.setText("点击「检查并导出」，在结果中选择「三维核查」，比较 A、B 两组顶板。")
     elif kind == "names":
         owner.show_page(4)
         page = owner.naming

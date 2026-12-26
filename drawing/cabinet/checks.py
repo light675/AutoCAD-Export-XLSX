@@ -175,12 +175,36 @@ def _check_group(panels: list[Panel], limits: Bounds | None, report: Report):
             edges[b.code].append(a.code)
             supports[a.code].append((joint, b))
             supports[b.code].append((joint, a))
+    if report.assembly.inferred:
+        _frame_joints(base, edges, report)
     _connectivity(base, edges, excluded, floor, report)
     for p in base:
         if p.kind == "shelf" and p.code not in excluded:
             _shelf(p, supports[p.code], report)
     if doors:
         _doors(doors, panels, report)
+
+
+def _frame_joints(panels, edges, report):
+    """矩形推演柜的顶底预期分别接触左右两侧。仅连通一侧时，连接图仍可能整体连通。"""
+    sides = [p for p in panels if p.kind == "side"]
+    caps = [p for p in panels if p.kind in ("top", "bottom")]
+    if len(sides) != 2 or len(caps) != 2 or caps[0].kind == caps[1].kind:
+        return
+    for cap in caps:
+        for side in sides:
+            if side.code in edges[cap.code]:
+                continue
+            gap = separation(cap, side).distance
+            if gap > report.options.joint_gap + EPS:
+                report.issue(
+                    "中",
+                    "框架未接合",
+                    cap,
+                    f"框架板在分离轴上的间隙为 {gap:.3f} mm，超过接触阈值。请核对板长、盖位和榫接方式。",
+                    side,
+                    gap,
+                )
 
 
 def _doors(doors, panels, report):

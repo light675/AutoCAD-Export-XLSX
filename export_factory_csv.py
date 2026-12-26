@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from drawing.cabinet.checks import Report as CabinetReport
+    from drawing.cabinet.cuts import Case
 
 from cad_tables import (
     INDEX_COLUMNS,
@@ -490,6 +491,8 @@ class ExportTables:
     contacts: list[dict] = field(default_factory=list)
     door_travel: list[dict] = field(default_factory=list)
     geometry_notes: list[dict] = field(default_factory=list)
+    fit_summary: list[dict] = field(default_factory=list)
+    fit_cases: list[Case] = field(default_factory=list, repr=False)
     cabinet: CabinetReport | None = None
     locator: bytes = field(default=b"", repr=False)
 

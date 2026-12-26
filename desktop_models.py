@@ -80,6 +80,7 @@ class Result:
     previews: dict[str, tuple[list[str], list[list[str]], int]] = field(default_factory=dict)
     folder: str = ""
     outlines: list[dict] = field(default_factory=list)
+    fit_cases: list[dict] = field(default_factory=list, repr=False)
     locator: bytes = field(default=b"", repr=False)
     sources: list[dict] = field(default_factory=list, repr=False)
 

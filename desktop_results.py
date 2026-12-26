@@ -319,7 +319,9 @@ class Results(QWidget):
         self.offer.setVisible(not failed and bool(result.counts.get("total")))
         self.locate.setVisible(not failed and bool(result.locator))
         self.review_scan.setVisible(not failed and bool(result.counts.get("ocr_pages")))
-        self.cabinet.setVisible(not failed and bool(result.counts.get("spatial") or result.outlines))
+        self.cabinet.setVisible(
+            not failed and bool(result.counts.get("spatial") or result.outlines or result.fit_cases)
+        )
         if failed:
             self.failure_message.setText(result)
             return

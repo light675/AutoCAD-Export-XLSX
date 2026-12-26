@@ -168,6 +168,9 @@ def check_tables(tables, project: Project, *, from_csv=False, table_format=""):
                 source=groups[0][0][1].source,
             )
     lines = prepare_lines(tables.latest)
+    from drawing.cabinet.tryfit import attach_trials
+
+    attach_trials(tables, lines, add)
     missing = sum(line.action == "计入" and line_price(line, project.prices) is None for line in lines)
     if missing:
         add(
@@ -205,6 +208,7 @@ def statistics(tables, lines):
         "ocr_cells": len(tables.ocr_cells),
         "spatial": len(tables.panels),
         "geometry": len(tables.geometry),
+        "trial_candidates": len(tables.fit_summary),
         "contacts": len(tables.contacts),
     }
 
@@ -249,6 +253,7 @@ def make_result(source: Path, workbook: Path, tables, lines, project: Project):
     from drawing.cabinet.layout import outlines
 
     result.outlines = [asdict(o) for o in outlines(tables.latest)[:PREVIEW_LIMIT]]
+    result.fit_cases = [asdict(c) for c in tables.fit_cases[:PREVIEW_LIMIT]]
     result.issues = [{k: str(v)[:2000] for k, v in row.items()} for row in tables.issues[:PREVIEW_LIMIT]]
     if lines:
         prices, amounts = price_snapshot(lines, project.prices)

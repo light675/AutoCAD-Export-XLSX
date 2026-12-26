@@ -13,6 +13,7 @@ from pathlib import Path
 from desktop_checks import price_snapshot, statistics
 from desktop_models import VERSION, Project, Result
 from drawing import pipeline
+from drawing.cabinet.tryfit import recommend
 from drawing.naming.provider import safe_rows
 from drawing.naming.source import as_item, checksum
 from drawing.naming.suggest import reference_rows, suggest
@@ -55,6 +56,28 @@ def _approve(parsed, document_id, changes, source_digest):
 
         if parsed.stage:
             save_review(parsed.tables, parsed.stage, parsed.source.name)
+
+
+def _trial_key(digest, case):
+    content = json.dumps(asdict(case), ensure_ascii=False, sort_keys=True, allow_nan=False).encode()
+    return hashlib.sha256(digest.encode() + content).hexdigest()
+
+
+def trial_assembly(source: Path, trial_id: str, project: Project | None = None, *, joint=None, rear=True):
+    """重新提取并匹配同一输入的试拼候选。由调用方先确认接法和归组。"""
+    from drawing.cabinet.tryfit import fit
+
+    source = Path(source)
+    before = checksum(source)
+    parsed = pipeline.parse(source, project or Project())
+    digest = _identity(before, _items(parsed))
+    parsed.check()
+    if before != checksum(source):
+        raise ValueError("试拼文件在读取期间发生了变化。")
+    for case in parsed.tables.fit_cases:
+        if _trial_key(digest, case) == trial_id:
+            return fit(case, joint, rear=rear).assembly
+    raise ValueError("试拼选项与当前文件不一致，请重新解析后确认。")
 
 
 def _payload(parsed, items, lines, digest, reference=None, include_evidence=False):
@@ -106,6 +129,16 @@ def _payload(parsed, items, lines, digest, reference=None, include_evidence=Fals
         "issues": issues,
         "issues_truncated": len(tables.issues) > MAX_PREVIEW,
         "ai_rows": safe_rows(items),
+        "trial_candidates": [
+            {
+                "id": _trial_key(digest, case),
+                "quote_rows": list(case.rows),
+                "joint": recommend(case),
+                "summary": summary,
+            }
+            for case, summary in zip(tables.fit_cases[:MAX_PREVIEW], tables.fit_summary)
+        ],
+        "trials_truncated": len(tables.fit_cases) > MAX_PREVIEW,
     }
     if include_evidence:
         result["evidence"] = {

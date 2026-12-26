@@ -133,6 +133,50 @@ def cabinet_test(samples, root, window):
     return {"solids": len(model.panels), "alerts": len(report.findings)}
 
 
+def trial_and_pricing_test(samples, root, window, app):
+    from PySide6.QtCore import Qt
+
+    from .cabinet.cuts import Case
+    from .offers.pricing import Pricing
+    from .offers.reader import read_offer
+    from .offers.save_pricing import save_pricing
+    from .pipeline import export_to_stage
+    from .ui.price_dialog import PricingDialog
+    from .ui.trial_dialog import TrialDialog
+
+    stage = root / "试拼"
+    stage.mkdir()
+    result = export_to_stage(samples / examples.TRIAL, stage, Project())
+    cases = [Case.restore(case) for case in result.fit_cases]
+    require(len(cases) == 2, "切料试拼候选异常")
+    dialog = TrialDialog(window.cabinet, cases)
+    dialog.setAttribute(Qt.WA_DontShowOnScreen)
+    dialog.show()
+    dialog.forward.click()
+    app.processEvents()
+    try:
+        require(not dialog.use.isEnabled() and bool(dialog.marks), "试拼确认或板件标记缺失")
+        dialog.agree.click()
+        require(dialog.use.isEnabled() and len(dialog.output.panels) == 8, "试拼板件数不符")
+    finally:
+        dialog.close()
+    session = Pricing.open(stage / result.workbook)
+    ui = PricingDialog(window, session)
+    ui.setAttribute(Qt.WA_DontShowOnScreen)
+    ui.show()
+    try:
+        ui.price.setText("185.50")
+        ui.batch()
+        require(ui.next_step.isEnabled(), "分类填价后不能预览")
+        saved = save_pricing(session, root / "核价副本.xlsx")
+        require(read_offer(saved).offer == session.preview().offer, "核价副本与预览金额不一致")
+    finally:
+        while session.history:
+            session.undo()
+        ui.close()
+    return {"trial_groups": len(cases), "priced_rows": len(session.data.rows)}
+
+
 def run(app, owner, folder):
     from PySide6.QtCore import Qt
 
@@ -154,6 +198,7 @@ def run(app, owner, folder):
         report.update(names_test(samples, root, window))
         app.processEvents()
         report.update(cabinet_test(samples, root, window))
+        report.update(trial_and_pricing_test(samples, root, window, app))
         app.processEvents()
         report["routes"] = len(specification()["paths"])
         (root / "features.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

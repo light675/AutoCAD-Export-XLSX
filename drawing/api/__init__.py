@@ -14,7 +14,7 @@ from drawing.naming.save import write_names
 from drawing.naming.suggest import plan_names
 from drawing.scans.types import ScanSettings
 
-from .documents import analyze, export_document
+from .documents import analyze, export_document, trial_assembly
 
 __all__ = [
     "Project",
@@ -22,6 +22,7 @@ __all__ = [
     "VERSION",
     "analyze",
     "export_document",
+    "trial_assembly",
     "ScanSettings",
     "Options",
     "check_assembly",

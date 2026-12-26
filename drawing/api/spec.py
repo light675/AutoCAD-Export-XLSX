@@ -11,6 +11,7 @@ from desktop_models import VERSION, Project
 from drawing.cabinet.checks import Options
 from drawing.cabinet.layout import Design
 from drawing.cabinet.model import ROLES
+from drawing.cabinet.tryfit import JOINTS
 from drawing.naming.terms import ALLOWED_HINTS
 
 TEXT = {"type": "string"}
@@ -161,9 +162,19 @@ def specification(port=8765):
             "unit": {"enum": ["mm", "cm", "m", "in"]},
             "include_excel": FLAG,
             "include_model": FLAG,
+            "trial": obj(
+                {
+                    "id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                    "confirmed": {"const": True},
+                    "joint": {"enum": list(JOINTS)},
+                    "rear": FLAG,
+                },
+                ["id", "confirmed"],
+            ),
         }
     )
     cabinet["oneOf"] = [{"required": [name]} for name in ("design", "assembly", "file")]
+    cabinet["dependentSchemas"] = {"trial": {"required": ["file"], "not": {"required": ["unit"]}}}
     export = obj({**source, **project, **edits}, ["file"])
     export["dependentRequired"] = {"changes": ["document_id"], "document_id": ["changes"]}
     operations = {
@@ -171,7 +182,24 @@ def specification(port=8765):
             "解析图纸或表格",
             "parseDocument",
             obj({**preview, **project}, ["file"]),
-            obj(rows, rows.keys(), extra=True),
+            obj(
+                {
+                    **rows,
+                    "trial_candidates": arr(
+                        obj(
+                            {
+                                "id": TEXT,
+                                "joint": {"enum": list(JOINTS)},
+                                "quote_rows": arr({"type": "integer"}),
+                                "summary": {"type": "object"},
+                            },
+                            ["id", "joint", "quote_rows", "summary"],
+                        )
+                    ),
+                },
+                rows.keys(),
+                extra=True,
+            ),
         ),
         "export": ("生成报价表或清单", "exportDocument", export, obj(output, ["file"], extra=True)),
         "names/preview": (

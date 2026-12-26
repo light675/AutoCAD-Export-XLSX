@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from desktop_style import Choice, button, frame, label, layout
 from drawing.cabinet.checks import Options, check_assembly
+from drawing.cabinet.cuts import Case
 from drawing.cabinet.exchange import read_model, write_model
 from drawing.cabinet.layout import Design, Outline, build
 from drawing.cabinet.model import Panel
@@ -90,6 +91,8 @@ class CabinetPage(QWidget):
         self.options = Options()
         self.design = Design()
         self.outlines = []
+        self.cases = []
+        self.trial_index = 0
         self.selected = ""
         self.alert = None
         self.project = None
@@ -124,6 +127,9 @@ class CabinetPage(QWidget):
         self.status.setMinimumWidth(0)
         bar.addWidget(self.status)
         bar.addStretch()
+        self.use_trial = button("切料试拼", self.open_trial, "flat")
+        self.use_trial.hide()
+        bar.addWidget(self.use_trial)
         self.use_outline = button("图纸外廓", lambda: self.new_design(True), "flat")
         self.use_outline.hide()
         bar.addWidget(self.use_outline)
@@ -278,6 +284,8 @@ class CabinetPage(QWidget):
         self.alert = None
         assembly = self.report.assembly
         status = "参数推演" if assembly.inferred else "导入坐标"
+        if assembly.inferred and assembly.origin.startswith("二维切料试拼"):
+            status = "切料试拼"
         self.status.setText(f"{status}  ·  {len(self.panels)} 件")
         limitation = "按参数假设板位，请对照原图。" if assembly.inferred else "按编号检查几何关系。"
         if self.findings:
@@ -473,6 +481,8 @@ class CabinetPage(QWidget):
     def imported(self, assembly):
         self.project = None
         self.outlines = []
+        self.cases = []
+        self.use_trial.hide()
         self.use_outline.hide()
         self.loaded(assembly)
 
@@ -484,13 +494,29 @@ class CabinetPage(QWidget):
         self.project = project
         self.outlines = [Outline(**item) for item in result.outlines]
         self.use_outline.setVisible(bool(self.outlines))
+        self.cases = [Case.restore(c) for c in result.fit_cases]
+        self.trial_index = 0
+        self.use_trial.setVisible(bool(self.cases))
         if result.counts.get("spatial"):
             try:
                 self.loaded(read_model(Path(result.folder) / "三维检查" / "柜体模型.json"))
             except (ValueError, OSError) as exc:
                 QMessageBox.warning(self, "无法打开三维板件", str(exc))
+        elif self.cases:
+            self.open_trial()
         elif self.outlines:
             self.new_design(True)
+
+    def open_trial(self):
+        from .trial_dialog import TrialDialog
+
+        if not self.cases:
+            return
+        dialog = TrialDialog(self, self.cases, self.trial_index)
+        if dialog.exec() == QDialog.Accepted and dialog.output is not None and dialog.agree.isChecked():
+            if self.apply(dialog.output):
+                self.trial_index = dialog.source.currentIndex()
+        dialog.deleteLater()
 
     def edit_panel(self, adding):
         group = self.group.currentText()

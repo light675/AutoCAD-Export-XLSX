@@ -13,13 +13,14 @@ from drawing.cabinet import exchange
 from drawing.cabinet.checks import Options, check_assembly
 from drawing.cabinet.layout import Design, build
 from drawing.cabinet.report import export_workbook
+from drawing.cabinet.tryfit import JOINTS
 from drawing.naming.provider import Config, request_prepared, safe_rows
 from drawing.naming.save import write_names
 from drawing.naming.source import inspect_table
 from drawing.naming.suggest import plan_names
 from drawing.scans.assets import CHECKSUMS, model_dir
 
-from .documents import analyze, export_document
+from .documents import analyze, export_document, trial_assembly
 from .schema import (
     CABINET,
     MAX_FILE,
@@ -150,7 +151,7 @@ def _suggest(data, model):
 
 def _cabinet(data, root):
     sources = {"assembly", "design", "file"}
-    check(data, sources | {"unit", "options", "include_excel", "include_model", "project"})
+    check(data, sources | {"trial", "unit", "options", "include_excel", "include_model", "project"})
     if len(data.keys() & sources) != 1:
         raise Invalid("请从 assembly、design、file 中选择一种输入。")
     args = data.get("options", {})
@@ -158,7 +159,21 @@ def _cabinet(data, root):
     unit = data.get("unit", "mm")
     if unit not in ("mm", "cm", "m", "in") or unit != "mm" and "file" not in data:
         raise Invalid("三维参数或坐标 JSON 只接受毫米。unit 仅供 DXF 指定几何单位。")
-    if "design" in data:
+    project = project_from(data.get("project", {}), root)
+    if "trial" in data:
+        trial = data["trial"]
+        check(trial, {"id", "confirmed", "joint", "rear"}, {"id", "confirmed"}, name="trial")
+        if "file" not in data or "unit" in data or not flag(trial, "confirmed"):
+            raise Invalid("试拼需要原 file、相同 project 和明确确认，几何单位请在 project 中指定。")
+        joint = trial.get("joint")
+        if "joint" in trial and (not isinstance(joint, str) or joint not in JOINTS):
+            raise Invalid("请核对试拼接法。")
+        if not isinstance(trial["id"], str) or len(trial["id"]) != 64:
+            raise Invalid("请提交此次解析返回的试拼 ID。")
+        rear = flag(trial, "rear", True)
+        source = save_file(root, data["file"], SOURCE)
+        assembly = trial_assembly(source, trial["id"], project, joint=joint, rear=rear)
+    elif "design" in data:
         design = data["design"]
         check(design, {f.name for f in fields(Design)}, name="design")
         assembly = build(Design(**design))
@@ -170,7 +185,6 @@ def _cabinet(data, root):
             raise Invalid("坐标表或 JSON 只接受毫米。")
         assembly = exchange.read_model(source, unit=unit)
     report = check_assembly(assembly, Options(**args))
-    project = project_from(data.get("project", {}), root)
     response = {
         "panels": len(assembly.panels),
         "inferred": assembly.inferred,

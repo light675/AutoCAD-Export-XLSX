@@ -210,7 +210,7 @@ def dashboard(wb, report: Report, source: Path, project=None):
     for r in range(13, 16):
         ws.row_dimensions[r].height = 28
     note = (
-        "按输入外廓和分格推演。位置是假设，请与实际加工图核对。"
+        "仅对当前假设板位进行几何检查。详见「检查条件」，请与实际加工图核对。"
         if assembly.inferred
         else "仅覆盖导入成功的矩形板件。红色代表重点核查，橙色代表建议核对。"
     )

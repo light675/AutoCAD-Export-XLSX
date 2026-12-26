@@ -21,6 +21,7 @@ PDF = "玄关柜 · 双页方向练习.pdf"
 NORMAL = "双列柜 · 坐标模板.csv"
 ERRORS = "双列柜 · 错位检查.json"
 SOLIDS = "双列柜 · 三维实体.dxf"
+TRIAL = "书柜 · 切料试拼.csv"
 TARGET = "待补名称.xlsx"
 REFERENCE = "已核参考表.csv"
 
@@ -39,6 +40,7 @@ GUIDE = """图纸出表  |  离线练习文件
    导入「双列柜 · 错位检查.json」，对照两处故意改动的层板，查看干涉和开门轨迹。
    「双列柜 · 三维实体.dxf」是同一错位样例的三维实体，未提供铰链方向和柜体边界。
    该图可直接拖入工作台，或在三维柜体中单独打开。
+   工作台导入「书柜 · 切料试拼.csv」，在核查结果点击三维核查。比较两组顶板长度和假设接法。
 
 3. 智能补名
    选择「待补名称.xlsx」和「已核参考表.csv」。核对原文、同号同规格和冲突项。
@@ -53,6 +55,24 @@ def cabinet_example(*, faulty: bool) -> Assembly:
         model.panels[7] = replace(model.panels[7], size=(790, 531, 18))
         model.notes.append("虚构示例。P006 向前错位，P008 尺寸偏大。")
     return model
+
+
+def _trial(path):
+    """A 组同宽顶底，B 组故意让顶板多出 24 mm。"""
+    rows = [
+        ("左右侧板", 1800, 480, 18, 2),
+        ("顶板", 764, 480, 18, 1),
+        ("底板", 764, 480, 18, 1),
+        ("活动层板", 764, 455, 18, 3),
+        ("背板", 800, 1800, 9, 1),
+    ]
+    with path.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(("柜号", "部件编号", "部件名称", "长(mm)", "宽(mm)", "厚(mm)", "数量"))
+        for group in ("A", "B"):
+            for name, a, b, t, n in rows:
+                length = a + 24 if group == "B" and name == "顶板" else a
+                writer.writerow(("书柜 " + group, group + "01", name, length, b, t, n))
 
 
 def _solids(path: Path, model: Assembly):
@@ -121,7 +141,7 @@ def _names(root: Path):
 
 def create_examples(output: Path, kind: str = "all") -> Path:
     """按需生成一套练习文件，先写入临时目录，完成后整个目录一起移动。"""
-    if kind not in {"all", "scan", "cabinet", "names"}:
+    if kind not in {"all", "scan", "cabinet", "names", "trial"}:
         raise ValueError("无法识别的练习类型。")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -144,6 +164,8 @@ def create_examples(output: Path, kind: str = "all") -> Path:
             faulty = cabinet_example(faulty=True)
             write_model(faulty, root / ERRORS)
             _solids(root / SOLIDS, faulty)
+        if kind in ("all", "cabinet", "trial"):
+            _trial(root / TRIAL)
         if kind in ("all", "names"):
             _names(root)
         if kind == "all":
