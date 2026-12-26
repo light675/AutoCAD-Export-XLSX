@@ -260,7 +260,8 @@ class ScanDialog(QDialog):
             return
         entry = self.review.lines[key]
         self.image.focus_line(entry)
-        self.score.setText(f"最低分 {entry['置信度']:.1%}")
+        score = entry.get("置信度")
+        self.score.setText("PDF 文字层" if score is None else f"最低分 {score:.1%}")
         hint = entry.get("核查提示") or "双击明细可修正。仅将已核对的行标为计入，修改后需再次确认。"
         self.tip.setText(hint)
         row = self.table.currentIndex().row()

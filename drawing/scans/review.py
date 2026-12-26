@@ -98,7 +98,9 @@ class Review:
                     "文字Handle": anchor,
                     "原始行": evidence["识别原文"],
                     "布局": f"第 {evidence['页码']} 页",
-                    "识别来源": "OCR 人工复核 · " + anchor,
+                    "识别来源": ("PDF 文字层" if evidence.get("置信度") is None else "OCR")
+                    + " 人工复核 · "
+                    + anchor,
                     "数量来源": "人工复核",
                     "版本状态": {"计入": "已复核", "待核": "扫描待核", "排除": "复核作废"}[action],
                     "类别": row.get("类别", "板件/线条"),

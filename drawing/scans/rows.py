@@ -14,6 +14,7 @@ from cutlist_parser import dimension_pair, normalize_text, parse_block_cutlist
 from drawing.columns import DIMS, Field, dimension_header, identify
 from quote_data import expand_spec, number
 
+from .columns import sections
 from .types import Word
 
 
@@ -156,11 +157,11 @@ def _free(row: list[Word]) -> Reading:
     return Reading(row, "原文", [], warning)
 
 
-def readings(words: list[Word]) -> list[Reading]:
+def _read_column(group: list[list[Word]]) -> list[Reading]:
     header = None
     previous = 0.0
     result = []
-    for row in lines(words):
+    for row in group:
         height = median(w.height for w in row)
         mid = median(w.cy for w in row)
         titles = _boundaries(row)
@@ -190,4 +191,16 @@ def readings(words: list[Word]) -> list[Reading]:
             section.append(word)
         if section:
             result.append(_free(section))
+    return result
+
+
+def readings(words: list[Word]) -> list[Reading]:
+    """不同栏位独立记录表头与上一行位置。按从上到下、从左到右排列证据。"""
+    groups = sections(lines(words))
+    if len(groups) > 1:
+        # 切栏前，同一组数字可能被另一张表的行中心拆开，必须在栏内重新归行。
+        groups = [lines([word for row in group for word in row]) for group in groups]
+    result = [item for group in groups for item in _read_column(group)]
+    if len(groups) > 1:
+        result.sort(key=lambda r: (sum(w.cy for w in r.words) / len(r.words), r.bounds[0]))
     return result

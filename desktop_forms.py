@@ -384,7 +384,13 @@ class Settings:
             selectors.addLayout(labeled(name, widget), weight)
         scan.addLayout(selectors)
         self.tiling = QCheckBox("分块识别大图中的小字")
+        self.pdf_text = QCheckBox("自动方向下优先读取 PDF 文字层")
+        self.pdf_text.setToolTip(
+            "仅用于文字完整的 PDF。图片、混排或疑似隐藏文字的页面会改用 OCR。取消勾选可强制 OCR。"
+        )
+        self.rotation.currentIndexChanged.connect(lambda i: self.pdf_text.setEnabled(i == 0))
         scan.addWidget(self.tiling)
+        scan.addWidget(self.pdf_text)
         scan.addWidget(
             label("每次最多 100 页。扫描明细默认待核，可在结果页对照原图修正后另存。", "note", wrap=True)
         )
@@ -419,6 +425,7 @@ class Settings:
         self.first.clear()
         self.last.clear()
         self.tiling.setChecked(True)
+        self.pdf_text.setChecked(True)
         for control in (
             *self.prices.values(),
             self.length,
@@ -462,6 +469,7 @@ class Settings:
                 first=int(start or 1),
                 last=int(end) if end else None,
                 tile=self.tiling.isChecked(),
+                pdf_text=self.pdf_text.isChecked(),
             ),
             **details.values(),
             title=self.title.text(),

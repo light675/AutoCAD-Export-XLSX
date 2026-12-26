@@ -2,4 +2,4 @@
 numpy>=2.0
 onnxruntime>=1.21
 opencv-python-headless>=4.11
-pypdfium2>=4.30
+pypdfium2>=5.16

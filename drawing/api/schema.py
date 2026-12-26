@@ -152,7 +152,7 @@ def project_from(data, folder: Path):
             for k, v in value.items():
                 if k == "rotation":
                     string(v, k, 5)
-                elif k == "tile":
+                elif k in ("tile", "pdf_text"):
                     flag(value, k)
                 elif k == "threshold":
                     if not numeric(v):

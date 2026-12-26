@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import math
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from .types import MAX_SIDE, SCAN_SUFFIXES, ScanSettings
+from .types import MAX_SIDE, SCAN_SUFFIXES, ScanSettings, Word
+
+_PDF_LOCK = threading.RLock()
 
 MAX_PIXELS = 24_000_000
 MAX_INPUT_PIXELS = 86_000_000
@@ -34,11 +37,21 @@ def opaque(img: Image.Image) -> Image.Image:
 
 def images(path: Path, settings: ScanSettings) -> Iterator[tuple[int, int, Image.Image]]:
     """依次返回原始页码、总页数和 RGB 页面。调用方可以在下一页开始前释放像素。"""
+    for number, count, image, _ in frames(path, settings, extract_text=False):
+        yield number, count, image
+
+
+def frames(
+    path: Path, settings: ScanSettings, *, extract_text: bool = True
+) -> Iterator[tuple[int, int, Image.Image, list[Word]]]:
+    """每次只将一页移交给解析层。PDF 原文或 OCR 两者选一，防止尺寸和数量翻倍。"""
     settings.validate()
     if path.suffix.casefold() not in SCAN_SUFFIXES:
         raise ValueError("请选择 PDF 或受支持的扫描图片。")
     if path.suffix.casefold() == ".pdf":
-        yield from _pdf_pages(path, settings)
+        yield from _pdf_pages(
+            path, settings, extract_text and settings.pdf_text and settings.rotation == "auto"
+        )
         return
     try:
         with Image.open(path, formats=("PNG", "JPEG", "BMP", "TIFF", "WEBP")) as src:
@@ -54,32 +67,48 @@ def images(path: Path, settings: ScanSettings) -> Iterator[tuple[int, int, Image
                         (max(1, int(scale * img.width)), max(1, int(scale * img.height))),
                         Image.Resampling.LANCZOS,
                     )
-                yield n, count, opaque(img)
+                yield n, count, opaque(img), []
     except (Image.DecompressionBombError, UnidentifiedImageError, OSError, EOFError) as exc:
         raise ValueError("图片损坏、尺寸过大或格式无法读取，请重新扫描或转存为 PNG。") from exc
 
 
-def _pdf_pages(path: Path, settings: ScanSettings):
+def _render(doc, n, dpi, extract_text):
+    from .pdf_text import native_words
+
+    page = doc[n - 1]
+    try:
+        w, h = page.get_size()
+        scale = dpi / 72
+        scale *= scale_limit(w * scale, h * scale)
+        bitmap = page.render(scale=scale, draw_annots=True)
+        try:
+            image = bitmap.to_pil().convert("RGB")
+            words = native_words(page, bitmap, image) if extract_text else []
+            return image, words
+        finally:
+            bitmap.close()
+    finally:
+        page.close()
+
+
+def _pdf_pages(path: Path, settings: ScanSettings, extract_text: bool):
     try:
         import pypdfium2 as pdfium
     except ImportError as exc:
         raise ValueError("缺少 PDF 渲染组件，请安装扫描依赖或解压完整程序包。") from exc
+    # PDFium 在进程内不支持并发调用。只锁文档操作，调用方可在锁外做 OCR 和导出。
     try:
-        with pdfium.PdfDocument(path) as doc:
-            count = len(doc)
+        with _PDF_LOCK:
+            doc = pdfium.PdfDocument(path)
+        try:
+            with _PDF_LOCK:
+                count = len(doc)
             for n in settings.pages(count):
-                page = doc[n - 1]
-                try:
-                    w, h = page.get_size()
-                    scale = settings.dpi / 72
-                    scale *= scale_limit(w * scale, h * scale)
-                    bitmap = page.render(scale=scale, draw_annots=True)
-                    try:
-                        img = bitmap.to_pil().convert("RGB")
-                    finally:
-                        bitmap.close()
-                finally:
-                    page.close()
-                yield n, count, img
+                with _PDF_LOCK:
+                    image, words = _render(doc, n, settings.dpi, extract_text)
+                yield n, count, image, words
+        finally:
+            with _PDF_LOCK:
+                doc.close()
     except pdfium.PdfiumError as exc:
         raise ValueError("PDF 无法读取。请检查文件完整性、密码保护和页码。") from exc

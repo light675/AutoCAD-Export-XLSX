@@ -24,8 +24,11 @@ class ScanSettings:
     last: int | None = None
     tile: bool = True
     threshold: float = 0.85
+    pdf_text: bool = True
 
     def validate(self):
+        if type(self.pdf_text) is not bool or type(self.tile) is not bool:
+            raise ValueError("分块识别和 PDF 文字优先设置应为布尔值。")
         if self.rotation not in {"auto", "0", "90", "180", "270"}:
             raise ValueError("旋转角度请选择自动、0°、90°、180° 或 270°。")
         if not 72 <= self.dpi <= 400:
@@ -86,6 +89,7 @@ class ScanPage:
     deskew: float = 0.0
     warnings: list[str] = field(default_factory=list)
     preview: str = ""
+    native: bool = False
 
     @property
     def label(self) -> str:

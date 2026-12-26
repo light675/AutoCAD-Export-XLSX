@@ -61,6 +61,7 @@ def definitions():
                 "first": {"type": "integer", "minimum": 1},
                 "last": {"type": ["integer", "null"]},
                 "tile": FLAG,
+                "pdf_text": FLAG,
                 "threshold": {"type": "number", "minimum": 0, "maximum": 1},
             }
         ),
