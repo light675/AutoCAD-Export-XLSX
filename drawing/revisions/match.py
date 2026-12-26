@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
-from dataclasses import dataclass
 from pathlib import Path
 
 from cutlist_parser import code_key, parse_block_cutlist
@@ -14,30 +12,8 @@ from cutlist_parser import comparison_text as text
 from desktop_models import Project
 
 from .model import Change, Comparison, Document
+from .pairing import Key, pairs
 from .reader import load_document
-
-COLUMNS = ("名称", "尺寸", "件数", "单位", "单价", "材料", "工艺", "处理")
-
-
-@dataclass(frozen=True)
-class Key:
-    client: str
-    code: str
-    frame: str
-    values: tuple
-
-    @property
-    def name(self):
-        return self.values[0]
-
-    @property
-    def size(self):
-        return self.values[1]
-
-    @property
-    def scope(self):
-        # 无编号时用图框缩小范围。两个文件都没有图框时绝不按行序配对。
-        return (self.client, self.code, self.frame if not self.code else "")
 
 
 def _key(row, clients, use_frames):
@@ -73,64 +49,6 @@ def _common(a, b):
     return (next(iter(people)) if len(people) == 1 else ""), notes
 
 
-def _bucket(records, make_key):
-    result = defaultdict(list)
-    for i, key in records.items():
-        if (bucket := make_key(key)) is not None:
-            result[bucket].append(i)
-    return result
-
-
-def _pairs(left, right):
-    """每个位置至多被消耗一次。重复相同行先按次数抵消，其余必须两侧各有一个。"""
-
-    def rounds(getter, label, *, identical=False):
-        first, second = _bucket(left, getter), _bucket(right, getter)
-        for key, ids in first.items():
-            peers = second.get(key)
-            if not peers or not identical and (len(ids) != 1 or len(peers) != 1):
-                continue
-            for i, j in zip(ids, peers, strict=False):
-                a, b = left.pop(i), right.pop(j)
-                changed = tuple(col for col, x, y in zip(COLUMNS, a.values, b.values, strict=True) if x != y)
-                yield i, j, changed, label
-
-    yield from rounds(lambda k: (k.scope, k.frame, k.values), "同组相同明细", identical=True)
-    yield from rounds(lambda k: (k.scope, k.values), "编号与明细完全相同", identical=True)
-    yield from rounds(
-        lambda k: (
-            (k.scope, k.frame, k.name, k.size, k.values[2])
-            if k.frame and (k.name or all(k.size[:2]))
-            else None
-        ),
-        "同框、同名、同尺寸及件数",
-    )
-    yield from rounds(
-        lambda k: (k.scope, k.name, k.size, k.values[2]) if k.name and all(k.size[:2]) else None,
-        "同名、同尺寸及件数",
-    )
-    yield from rounds(
-        lambda k: (k.scope, k.frame, k.name, k.size) if k.frame and k.name and all(k.size[:2]) else None,
-        "同框、同名及同尺寸",
-    )
-    yield from rounds(
-        lambda k: (k.scope, k.name, k.size) if k.name and all(k.size[:2]) else None, "同名且同尺寸"
-    )
-    yield from rounds(
-        lambda k: (k.scope, k.frame, k.name) if k.frame and k.name else None, "同框、同名的唯一剩余项"
-    )
-    yield from rounds(lambda k: (k.scope, k.name) if k.code and k.name else None, "同号、同名的唯一剩余项")
-    yield from rounds(
-        lambda k: (
-            (k.scope, k.frame, k.size, k.values[2]) if (k.frame or k.code) and all(k.size[:2]) else None
-        ),
-        "同尺寸及件数的唯一剩余项",
-    )
-    yield from rounds(
-        lambda k: (k.scope, k.size) if k.code and all(k.size[:2]) else None, "同号、同尺寸的唯一剩余项"
-    )
-
-
 def _originals(doc, source):
     return {(k.scope, text(row.raw)) for k, row in zip(source.values(), doc.parts, strict=True) if row.raw}
 
@@ -149,7 +67,7 @@ def compare(before: Document, after: Document):
     right = {i: _key(p, clients, frames) for i, p in enumerate(after.parts)}
     old_lines = _originals(before, left)
     rows = []
-    for i, j, fields, reason in _pairs(left, right):
+    for i, j, fields, reason in pairs(left, right):
         old, new = before.parts[i], after.parts[j]
         if not new.code:
             reason += "（无编号，请复核位置）"

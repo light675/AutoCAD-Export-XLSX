@@ -291,6 +291,18 @@ class WindowTests(unittest.TestCase):
         dialog.follow_group(lines.index(2, 3))
         self.assertTrue(dialog.views[GROUPS].isVisible())
         group = dialog.models[GROUPS]
+        from drawing.ui.frame_review import FrameDialog
+
+        def inspect(box):
+            self.assertEqual(box.model.rows[0].label, "尺寸")
+            self.assertIn("长 +20", box.info.toPlainText())
+            box.buttons["right"].click()
+            return box.result()
+
+        with patch.object(FrameDialog, "exec", inspect):
+            dialog.open_frames()
+        self.assertEqual(group.location(dialog.views[GROUPS].currentIndex()), (5, 9))
+        self.assertEqual(session.calc.states[12], "待核")
         self.assertTrue(group.setData(group.index(0, 2), "计入"))
         self.assertFalse(group.setData(group.index(1, 2), "计入"))
         dialog.follow_group(group.index(0, 1))

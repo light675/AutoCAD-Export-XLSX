@@ -47,14 +47,19 @@ def collect_groups(lines, start):
     by_frame = defaultdict(list)
     for r, line in enumerate(lines, start):
         if line.frame:
-            by_frame[line.source.get("客户姓名", ""), code_key(line.code), line.frame].append((r, line))
+            by_frame[
+                line.source.get("客户姓名", ""),
+                code_key(line.code),
+                line.frame,
+                date_value(line.source.get("下单日期")),
+            ].append((r, line))
     comparisons = defaultdict(list)
-    for (client, code, frame), entries in by_frame.items():
+    for (client, code, frame, day), entries in by_frame.items():
         expected = f"版本冲突 {frame}" if code else "无编号"
         if not all(line.action == "待核" and line.reason == expected for _, line in entries):
             continue
         if code:
-            key = (client, "同号多版", code)
+            key = (client, "同号多版", (code, day))
         else:
             # 按多重集比较。两块相同的板不能与一块板视为完全相同。
             key = (
@@ -62,7 +67,15 @@ def collect_groups(lines, start):
                 "未编号",
                 tuple(
                     sorted(
-                        (line.name, *line.size, line.pieces, line.source.get("备注/工艺", ""))
+                        (
+                            line.name,
+                            *line.size,
+                            line.pieces,
+                            line.unit,
+                            line.source.get("数量来源", ""),
+                            line.source.get("备注/工艺", ""),
+                            line.source.get("产品名称/总要求", ""),
+                        )
                         for _, line in entries
                     )
                 ),

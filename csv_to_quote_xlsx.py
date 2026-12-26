@@ -25,6 +25,8 @@ from openpyxl.styles import Font
 from drawing.quote_template import LEDGER, RATES, imported_rates, rate_formula
 from drawing.quote_template import PRINT as QUOTE
 from drawing.reports import CABINET_NUMBERS, EXTRA_REPORTS
+from drawing.revisions.frame_sheet import TITLE as FRAME_DIFF
+from drawing.revisions.frame_sheet import write_frame_changes
 from quote_data import ACTIONS, UNITS, date_value, number, prepare_lines, read_csv
 from review_groups import REVIEW, write_review
 from workbook_style import (
@@ -764,7 +766,11 @@ def write_summary(ws, lines, grand):
     else:
         span(ws, 3, 2, 2, SUMMARY, color=MUTED)
     link(span(ws, 3, 3, 4, "批量填单价", align="center"), RATES, "A1")
-    link(span(ws, 3, 5, 8, "查看报价与单价", align="center"), QUOTE, "A1")
+    if FRAME_DIFF in ws.parent.sheetnames:
+        link(span(ws, 3, 5, 6, "对照图框差异", align="center"), FRAME_DIFF, "A1")
+        link(span(ws, 3, 7, 8, "查看报价", align="center"), QUOTE, "A1")
+    else:
+        link(span(ws, 3, 5, 8, "查看报价与单价", align="center"), QUOTE, "A1")
     link(span(ws, 3, 10, 12, "筛选明细与复核原因", align="right"), LEDGER, "A1")
     first, last = HEAD_ROW + 1, HEAD_ROW + len(lines)
 
@@ -1230,6 +1236,7 @@ def create_workbook(source: Path, rows: list[dict], path: Path, *, tables=None, 
 
         paginate(quote, DATA_START, last)
         write_ledger(ledger, lines, source)
+        write_frame_changes(wb, lines, DATA_START, QUOTE)
         write_summary(summary, lines, grand)
     if tables is not None:
         write_reports(wb, tables, source)

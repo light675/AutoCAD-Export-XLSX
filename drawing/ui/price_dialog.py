@@ -26,8 +26,10 @@ from desktop_style import Choice, button, field, frame, label, layout
 from drawing.offers.reader import verify_snapshot
 from drawing.offers.save_pricing import save_pricing
 from drawing.quote_template import RATES
+from drawing.revisions.frames import comparisons, from_pricing
 from quote_data import UNITS
 
+from .frame_review import FrameDialog
 from .price_model import FEES, FILTERS, GROUPS, LINES, PriceDelegate, PriceModel
 
 HINTS = {
@@ -91,6 +93,14 @@ class PricingDialog(QDialog):
         row.addWidget(label("核价与复核", "heading"))
         self.stats = label("", "detail", wrap=True)
         row.addWidget(self.stats, 1)
+        self.compare = button("图框对照", self.open_frames, "flat", "compare")
+        self.compare.setVisible(
+            any(
+                "冲突" in self.editor.evidence(r, 17) or not self.editor.evidence(r, 3)
+                for r in self.editor.ledger
+            )
+        )
+        row.addWidget(self.compare)
         self.back = button("撤销", self.undo, "flat")
         self.forward = button("重做", self.redo, "flat")
         self.back.setToolTip("Ctrl+Z")
@@ -256,6 +266,35 @@ class PricingDialog(QDialog):
                 self.filter.setCurrentIndex(0)
                 self.search.setText(model.value(row, 0))
                 self.focus_cell(LINES, first, 2)
+
+    def open_frames(self):
+        pairs = list(comparisons(from_pricing(self.editor)))
+        if not pairs:
+            QMessageBox.information(
+                self, "图框对照", "本次没有同日同号冲突图框，也没有整框明细相同的无编号图框。"
+            )
+            return
+        section = list(self.models)[self.tabs.currentIndex()]
+        current = self.views[section].currentIndex()
+        selected = None
+        if current.isValid() and section in (GROUPS, LINES):
+            at, _ = self.models[section].location(current)
+            selected = (
+                at if section == LINES else next((r for r, g in self.editor.groups.items() if g == at), None)
+            )
+        dialog = FrameDialog(self, pairs, selected)
+        try:
+            if dialog.exec() != QDialog.Accepted or dialog.target is None:
+                return
+            row = dialog.target
+            if row in self.editor.groups:
+                self.focus_cell(GROUPS, self.editor.groups[row], 2)
+            else:
+                self.filter.setCurrentIndex(0)
+                self.search.clear()
+                self.focus_cell(LINES, row, 2)
+        finally:
+            dialog.deleteLater()
 
     def jump_error(self):
         s = self.editor
