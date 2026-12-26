@@ -84,6 +84,7 @@ class Decisions:
 
     def __init__(self, table: Sheet | None):
         self.choices = {}
+        self.origins = {}
         if table is None:
             return
         end = max((r + 1 for r in range(4, len(table.rows)) if table.cell(r, 0)), default=4)
@@ -98,10 +99,13 @@ class Decisions:
             rows.append((key, compare, action))
         counts = Counter(t for t, _, _ in rows)
         included = Counter(c for _, c, action in rows if action == "计入")
-        for key, compare, action in rows:
+        for r, (key, compare, action) in enumerate(rows, 4):
             if counts[key] != 1 or action not in ACTIONS or (action == "计入" and included[compare] != 1):
                 action = "待核"
-            self.choices[review_formula(key, end)] = action
+            formula = review_formula(key, end)
+            self.choices[formula] = action
+            if counts[key] == 1:
+                self.origins[formula] = r
 
     def resolve(self, sheet, r):
         value = sheet.cell(r, 12)
@@ -112,9 +116,10 @@ class Decisions:
         return value
 
 
-def unit_price(sheet, r, unit, rates):
+def linked_rate_row(sheet, r, rates):
+    """仅解析本模板内能精确核对的 J 列引用。返回零基行。"""
     if (r, 9) not in sheet.formulas:
-        return amount(sheet, r, 9)
+        return None
     formula = expression(sheet, r, 9)
     pos = re.search(r"INDEX\('分类单价'!\$B\$(\d{1,7}):\$H\$", formula)
     target = int(pos[1]) if pos else 0
@@ -122,8 +127,15 @@ def unit_price(sheet, r, unit, rates):
         raise ValueError(f"报价页 J{r + 1} 单价链接无法核对，可改填数字单价。")
     if tuple(constant(rates, 3, i) for i in range(1, 8)) != UNITS:
         raise ValueError("分类单价表的单位已变动，请恢复表头或直接填写报价页单价。")
+    return target - 1
+
+
+def unit_price(sheet, r, unit, rates, *, optional=False):
+    target = linked_rate_row(sheet, r, rates)
+    if target is None:
+        return amount(sheet, r, 9, optional=optional)
     column = UNITS.index(unit) + 1
     try:
-        return amount(rates, target - 1, column)
+        return amount(rates, target, column, optional=optional)
     except ValueError as exc:
         raise ValueError(f"报价页第 {r + 1} 行，{exc}") from exc

@@ -71,6 +71,84 @@ class WindowTests(unittest.TestCase):
         self.w.close()
         self.assertFalse(second.running)
 
+    def test_price_editor_filters_groups_and_verified_preview(self):
+        from unittest.mock import patch
+
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QFileDialog, QLineEdit, QMessageBox
+
+        from desktop_app import Qt
+        from desktop_models import Project
+        from drawing.offers.pricing import Pricing
+        from drawing.offers.reader import read_offer
+        from drawing.pipeline import export_to_stage
+        from drawing.ui.price_dialog import FEES, GROUPS, LINES, RATES, PricingDialog
+
+        result = export_to_stage(None, self.root, Project())
+        path = self.root / result.workbook
+        self.w.show_page(5)
+        page = self.w.offers
+        session = Pricing.open(path)
+        copy = self.root / "已核价.xlsx"
+        dialog = PricingDialog(page, session)
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.resize(800, 485)
+        dialog.show()
+        self.app.processEvents()
+        self.assertTrue(dialog.views[RATES].isVisible())
+        self.assertFalse(dialog.next_step.isEnabled())
+        rates = dialog.models[RATES]
+        self.assertEqual(rates.index(0, 1).data(), "待填")
+        dialog.price.setText("130.05")
+        dialog.batch()
+        self.assertTrue(dialog.next_step.isEnabled())
+        dialog.tabs.setCurrentIndex(0)
+        lines = dialog.models[LINES]
+        view = dialog.views[LINES]
+        price = lines.index(1, 5)
+        view.setCurrentIndex(price)
+        view.edit(price)
+        self.app.processEvents()
+        cell = next(e for e in view.findChildren(QLineEdit) if e.isVisible())
+        QTest.keyClicks(cell, "15")
+        QTest.keyClick(cell, Qt.Key_Return)
+        QTest.qWait(30)
+        self.assertEqual(session.price(10), "15")
+        dialog.undo()
+        self.assertEqual(session.price(10), "130.05")
+        dialog.redo()
+        dialog.follow_group(lines.index(2, 3))
+        self.assertTrue(dialog.views[GROUPS].isVisible())
+        group = dialog.models[GROUPS]
+        self.assertTrue(group.setData(group.index(0, 2), "计入"))
+        self.assertFalse(group.setData(group.index(1, 2), "计入"))
+        dialog.follow_group(group.index(0, 1))
+        self.assertEqual(lines.rowCount(), 1)
+        self.assertEqual(lines.index(0, 0).data(), "12")
+        charges = dialog.models[FEES]
+        charges.setData(charges.index(0, 3), "10")
+        QTest.qWait(30)
+        self.assertEqual(session.calc.counts["计入"], 4)
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(copy), "")):
+            dialog.save(True)
+        self.assertTrue(dialog.ready)
+        self.assertEqual(session.preview().offer, read_offer(copy).offer)
+        page.loaded(read_offer(copy))
+        page.edits["serial"].setText("EX-123")
+        page.rebuild()
+        page.retain_identity = True
+        page.edit_requested = True
+
+        def accept(box):
+            box.save(True)
+            return box.result()
+
+        with patch.object(PricingDialog, "exec", accept), patch.object(QMessageBox, "information"):
+            page.review_loaded(Pricing.open(copy))
+        self.assertEqual(page.offer.identity.serial, "EX-123")
+        self.assertEqual(page.offer.fees, 1)
+        self.assertFalse(page.confirm.isChecked())
+
     def test_names_preview_selection_and_override(self):
         from desktop_app import Qt
         from drawing.naming.provider import Config

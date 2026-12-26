@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from desktop_results import open_local
 from desktop_style import button, field, frame, label, labeled, layout
 from drawing.offers.model import Identity
+from drawing.offers.pricing import Pricing
 from drawing.offers.reader import read_offer, verify_snapshot
 from drawing.offers.workbook import export_excel
 
@@ -43,7 +44,9 @@ class OfferPage(QWidget):
         self.owner = owner
         self.setObjectName("page")
         self.reader = ReaderJob(self, "核对已保存的报价、处理状态和费用…")
-        self.reader.completed.connect(self.loaded)
+        self.reader.completed.connect(self.review_loaded)
+        self.edit_requested = False
+        self.retain_identity = False
         self.source = None
         self.snapshot = None
         self.offer = None
@@ -74,6 +77,8 @@ class OfferPage(QWidget):
         bar.addWidget(self.filename, 1)
         self.original = button("打开原表", lambda: open_local(self, self.source), "flat")
         self.refresh = button("重新读取", self.reload, "flat")
+        self.pricing = button("核价与复核", self.reprice, "flat")
+        bar.addWidget(self.pricing)
         bar.addWidget(self.original)
         bar.addWidget(self.refresh)
         bar.addWidget(button("选择内部报价", self.choose, "", "folder"))
@@ -86,7 +91,7 @@ class OfferPage(QWidget):
         self.empty = frame()
         placeholder = layout(self.empty, vertical=True, margin=18, gap=14)
         placeholder.addStretch()
-        self.welcome = label("选择一份已填价的内部工作簿", "h2", wrap=True)
+        self.welcome = label("选择一份内部工作簿", "h2", wrap=True)
         placeholder.addWidget(self.welcome, 0, Qt.AlignCenter)
         self.instructions = label("", "detail", wrap=True)
         self.instructions.setAlignment(Qt.AlignCenter)
@@ -192,12 +197,13 @@ class OfferPage(QWidget):
         self.empty.show()
         self.original.setEnabled(bool(self.source))
         self.refresh.setEnabled(bool(self.source))
+        self.pricing.setEnabled(bool(self.source))
         self.show_filename()
         self.welcome.setText("核对报价后生成客户单" if not self.source else "等待有效报价")
         self.instructions.setText(
-            "请先在内部报价表中完成计价，选择要计入的明细并保存。这里将另存一份精简的客户报价，不带原图、台账、内部备注或核查记录。"
+            "选择工作台导出的报价表，在软件内填写单价、处理待核行和附加费。客户单仅保留已计入的明细、费用和对外资料。"
             if not self.source
-            else "如果单价或处理状态尚未确认，请点击「打开原表」，填写后保存，再点「重新读取」。"
+            else "点击「核价与复核」补充单价、调整处理方式或继续上次的核价进度。也可在外部编辑原表，保存后重新读取。"
         )
 
     def choose(self):
@@ -218,7 +224,49 @@ class OfferPage(QWidget):
         self.project = project
         self.source = Path(path)
         self.blank()
-        self.reader.start(read_offer, self.source)
+        self.edit_requested = self.retain_identity = False
+        self.reader.start(Pricing.open, self.source)
+
+    def reprice(self):
+        if not self.source:
+            return
+        self.edit_requested = True
+        self.retain_identity = self.snapshot is not None
+        self.reader.start(Pricing.open, self.source)
+
+    def review_loaded(self, editor):
+        if not self.edit_requested:
+            try:
+                snapshot = editor.preview()
+            except ValueError:
+                pass
+            else:
+                self.loaded(snapshot)
+                return
+        from .price_dialog import PricingDialog
+
+        dialog = PricingDialog(self, editor)
+        accepted = dialog.exec()
+        dialog.deleteLater()
+        if not accepted:
+            return
+        self.source = dialog.saved
+        if not dialog.ready:
+            self.blank()
+            self.welcome.setText("已另存核价进度")
+            self.instructions.setText(f"进度保存在 {dialog.saved.name}。点击上方「核价与复核」可继续填写。")
+            return
+        try:
+            snapshot = read_offer(self.source)
+        except Exception as exc:
+            self.blank()
+            QMessageBox.warning(self, "请重新读取", str(exc)[:500])
+            return
+        self.loaded(snapshot)
+        if self.source != editor.data.path:
+            QMessageBox.information(
+                self, "内部报价已保存", f"已另存新副本，请核对客户单预览。\n{self.source}"
+            )
 
     def reload(self):
         if self.source:
@@ -229,17 +277,20 @@ class OfferPage(QWidget):
         self.source = snapshot.path
         self.original.setEnabled(True)
         self.refresh.setEnabled(True)
+        self.pricing.setEnabled(True)
         self.empty.hide()
         self.actions.show()
         self.shelf.show()
         self.summary.show()
         self.show_filename()
-        identity = snapshot.offer.identity
-        for key, edit in self.edits.items():
-            edit.setText(getattr(identity, key))
-        self.edits["project"].setText(getattr(self.project, "project", ""))
-        self.note.clear()
-        self.set_logo(getattr(self.project, "logo", ""))
+        if not self.retain_identity:
+            identity = snapshot.offer.identity
+            for key, edit in self.edits.items():
+                edit.setText(getattr(identity, key))
+            self.edits["project"].setText(getattr(self.project, "project", ""))
+            self.note.clear()
+            self.set_logo(getattr(self.project, "logo", ""))
+        self.retain_identity = False
         self.form.verticalScrollBar().setValue(0)
         self.snapshot = snapshot
         offer = snapshot.offer

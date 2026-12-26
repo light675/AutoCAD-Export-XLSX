@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from zipfile import ZipFile
 
 from lxml import etree
-from openpyxl.utils.cell import range_boundaries
+from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
 
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 RID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -91,3 +91,29 @@ def protections(path, titles) -> dict[str, Protection]:
     with ZipFile(path) as archive:
         paths = sheet_paths(archive)
         return {title: protection(parse(archive.read(paths[title]))) for title in titles if title in paths}
+
+
+def ensure_cell(row, number, column):
+    """查找目标格。空格在原行内按列序补上，继承左侧样式，不改变其他列顺序。"""
+    existing = row.findall(TAG + "c")
+    style = None
+    before = len(existing)
+    for i, cell in enumerate(existing):
+        addr = cell.get("r")
+        if not addr:
+            raise ValueError("工作表缺少单元格地址。")
+        row_no, pos = coordinate_to_tuple(addr)
+        if row_no != number:
+            raise ValueError("单元格地址与行号不符。")
+        if pos == column:
+            return cell
+        if pos > column:
+            before = i
+            break
+        if cell.get("s") is not None:
+            style = cell.get("s")
+    new = etree.Element(TAG + "c", r=f"{get_column_letter(column)}{number}")
+    if style is not None:
+        new.set("s", style)
+    row.insert(before, new)
+    return new

@@ -10,9 +10,9 @@ from collections import defaultdict
 from zipfile import ZipFile
 
 from lxml import etree
-from openpyxl.utils.cell import coordinate_to_tuple, get_column_letter, range_boundaries
+from openpyxl.utils.cell import get_column_letter, range_boundaries
 
-from drawing.xlsx_xml import TAG, parse, protection, sheet_paths
+from drawing.xlsx_xml import TAG, ensure_cell, parse, protection, sheet_paths
 
 
 def _update_range(node, column, *, row=None):
@@ -34,29 +34,6 @@ def _column_width(root, sheet_data, column):
             return
     desc = etree.Element(TAG + "col", min=str(column), max=str(column), width="26", customWidth="1")
     cols.insert(sum(int(c.get("min")) < column for c in cols), desc)
-
-
-def _cell(row, number, column):
-    existing = row.findall(TAG + "c")
-    style = None
-    before = len(existing)
-    for i, cell in enumerate(existing):
-        addr = cell.get("r")
-        if not addr:
-            raise ValueError("工作表缺少单元格地址。")
-        _, pos = coordinate_to_tuple(addr)
-        if pos == column:
-            return cell
-        if pos > column:
-            before = i
-            break
-        if cell.get("s") is not None:
-            style = cell.get("s")
-    new = etree.Element(TAG + "c", r=f"{get_column_letter(column)}{number}")
-    if style is not None:
-        new.set("s", style)
-    row.insert(before, new)
-    return new
 
 
 def _patch(xml, header, changes):
@@ -82,7 +59,7 @@ def _patch(xml, header, changes):
         if number in blocked:
             raise ValueError(f"第 {number} 行目标属于合并格或数组公式，请手工处理。")
         for col, value in edits.pop(number).items():
-            cell = _cell(row, number, col)
+            cell = ensure_cell(row, number, col)
             if cell.find(TAG + "f") is not None:
                 raise ValueError(f"第 {number} 行名称列含公式。")
             if cell.get("cm") or cell.get("vm"):
