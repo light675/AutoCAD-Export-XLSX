@@ -108,6 +108,80 @@ class PartsImport(unittest.TestCase):
         ledger.append([3, "01", "顶板", 780, 405, 18, 1, "正常可报价(平方)"])
         return book
 
+    def test_legacy_product_group_and_individual_names(self):
+        from drawing.naming.source import inspect_table
+
+        book = Workbook()
+        page = book.active
+        page.title = PRINT
+        page.append(
+            ["序号", "产品名称", "分类", "规格尺寸 (mm)", None, None, "件数", "数量", "单位", "单价(手填)"]
+        )
+        page.append([None, None, None, "长", "宽", "厚"])
+        page.append([1, "A01 展示柜", "侧板", 1900, 510, 18, 2, 1.938, "平方", 120])
+        page.append([2, None, "底板", 780, 510, 18, 1, 0.3978, "平方", 120])
+        page.merge_cells("B3:B4")
+        ledger = book.create_sheet(LEDGER)
+        ledger.append(
+            [
+                "对应报价表行",
+                "下单日期",
+                "构件大类",
+                "部件编号",
+                "产品名称",
+                "分类",
+                "长(mm)",
+                "宽(mm)",
+                "厚(mm)",
+                "件数",
+                "报价状态",
+                "备注",
+            ]
+        )
+        ledger.append(
+            [
+                3,
+                "20250101",
+                "柜",
+                "A01",
+                "A01 展示柜",
+                "侧板",
+                1900,
+                510,
+                18,
+                2,
+                "正常可报价(平方)",
+                "20250101 | 前口…",
+            ]
+        )
+        ledger.append(
+            [
+                4,
+                "20250101",
+                "柜",
+                "A01",
+                "A01 展示柜",
+                "底板",
+                780,
+                510,
+                18,
+                1,
+                "正常可报价(平方)",
+                "20250101 | 前口封边",
+            ]
+        )
+        self.save(book)
+        data = read_parts(self.path)
+        lines = prepare_lines(data.rows)
+        self.assertEqual([line.name for line in lines], ["侧板", "底板"])
+        self.assertEqual([line.action for line in lines], ["待核", "计入"])
+        self.assertEqual(lines[1].source["备注/工艺"], "前口封边")
+        self.assertIn("20250101 | 前口封边", lines[1].source["原始行"])
+        source = inspect_table(self.path)
+        self.assertEqual(len(source.rows), 2)
+        self.assertEqual({r.name for r in source.rows}, {"侧板", "底板"})
+        self.assertFalse(source.missing)
+
     def test_legacy_rows_link_by_number_not_order(self):
         self.save(self.paired())
         original = self.path.read_bytes()

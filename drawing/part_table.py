@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 
 from drawing.columns import DIMS, Field, dimension_header, identify
+from drawing.quote_template import LEDGER, PRINT
 from drawing.tabular import Sheet
 from quote_data import expand_spec
 
@@ -61,10 +62,31 @@ def _header_cells(row):
     return fields
 
 
+def _legacy_categories(sheet, row, fields):
+    """早期打印版的“产品名称”整组合并，每块板件的名称单列在“分类”。"""
+    titles = ["".join(v.split()) for v in row]
+    printed = (
+        sheet.title == PRINT
+        and titles[:4] == ["序号", "产品名称", "分类", "规格尺寸(mm)"]
+        and titles[6:9] == ["件数", "数量", "单位"]
+    )
+    ledger = (
+        sheet.title == LEDGER
+        and titles[:6] == ["对应报价表行", "下单日期", "构件大类", "部件编号", "产品名称", "分类"]
+        and "报价状态" in titles
+        and "件数" in titles
+    )
+    if printed or ledger:
+        column = 1 if printed else 4
+        fields[column] = Field("产品组")
+        fields[column + 1] = Field("部件名称")
+
+
 def locate(sheet: Sheet):
     """原版报表将规格合并在首行，长宽厚放在下一行。下层字段覆盖合并标题。"""
     for pos, row in enumerate(sheet.rows[:80]):
         fields = _header_cells(row)
+        _legacy_categories(sheet, row, fields)
         offset = 1
         if pos + 1 < len(sheet.rows):
             secondary = _header_cells(sheet.rows[pos + 1])

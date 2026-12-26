@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -100,7 +101,28 @@ def _issues(record, *notes):
     )
 
 
+def _legacy_group(record):
+    """把旧模板中反复打印的日期和状态与实际工艺分开，保留未经删减的原始行。"""
+    title = record.get("产品组", "")
+    if m := re.fullmatch(r"无编号[-－](F\d+)(?:\s*[(（]\d{8}[)）])?", title):
+        record.setdefault("图框ID", m[1])
+    if record.get("报价状态") == "整柜按套":
+        record.setdefault("类别", "疑似整柜外廓")
+    note = record.get("备注/工艺", "")
+    parts = note.split(" | ")
+    date = record.get("下单日期")
+    if date and parts[0] == date:
+        parts.pop(0)
+        if parts and parts[0] in {"同日多框冲突(待核)", "同日多框冲突（待核）"}:
+            record["版本状态"] = parts.pop(0)
+        record["备注/工艺"] = " | ".join(parts)
+    if note.endswith("…"):
+        _issues(record, "旧版工艺已截短，请回看原图")
+
+
 def _finish(record, section, r):
+    if section.columns("产品组"):
+        _legacy_group(record)
     if needs_name(record.get("部件名称", "")):
         record["部件名称"] = ""
     status = record.get("处理", "").strip()
@@ -235,6 +257,8 @@ def _paired(path, printed, ledger, rates):
     notices = [
         f"已按报价行号对应打印版和台账的 {len(rows)} 条明细，只计一次。运费、安装费、折扣及汇总不带入新表。"
     ]
+    if ledger.columns("产品组"):
+        notices.append("识别到旧版产品合并表。逐行部件名来自「分类」列，原有产品分组保留在原始行。")
     if restored:
         notices.append(
             f"已验证 {restored} 条标准分类单价链接。只读取对应的数字，原表分类单价优先于默认单价。"

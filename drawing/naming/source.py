@@ -120,8 +120,13 @@ def _combine(rows, links, headers):
         if main.dimensions and other.dimensions and main.dimensions != other.dimensions:
             continue
         if not main.missing and not other.missing:
-            continue
-        target, peer = (main, other) if main.missing else (other, main)
+            # 同一工作簿中的打印版和台账只提供一份证据，避免重复加权。
+            if main.name != other.name:
+                continue
+            remove.add(other.key)
+            target, peer = main, other
+        else:
+            target, peer = (main, other) if main.missing else (other, main)
         linked = ()
         if peer.missing:
             linked = ((peer.sheet, peer.row, peer.name_column),)
