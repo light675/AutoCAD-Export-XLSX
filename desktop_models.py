@@ -15,7 +15,7 @@ from pathlib import Path
 from drawing.scans.types import SCAN_SUFFIXES, ScanSettings
 
 APP_TITLE = "图纸出表"
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 DEMO_NAME = "样例 · 客厅柜.dxf"
 PROFILE_FIELDS = ("company", "contact", "company_phone", "company_address", "logo")
 PRICE_UNITS = ("平方", "米", "件", "套")

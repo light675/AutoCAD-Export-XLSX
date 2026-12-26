@@ -230,6 +230,30 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(model.key.text(), "")
         self.assertFalse(model.send.isEnabled())
 
+    def test_interview_requires_explicit_exclusion_of_an_entire_component(self):
+        from unittest.mock import patch
+
+        from PySide6.QtWidgets import QDialog, QMessageBox
+
+        from drawing.millwork.interview import SAMPLE, local_notes
+        from drawing.ui.interview import Interview
+
+        form = Interview(self.w, None)
+        self.addCleanup(form.close)
+        form.present(local_notes(SAMPLE.replace("宽 1540", "宽约 1540")))
+        self.assertIn("C01", form.counts.text())
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No) as question:
+            form.accept()
+            self.assertEqual(question.call_args.args[-1], QMessageBox.No)
+            self.assertIn("C01", question.call_args.args[2])
+            self.assertNotEqual(form.result(), QDialog.Accepted)
+            form.create_new()
+            self.assertEqual(question.call_count, 2)
+            question.return_value = QMessageBox.Yes
+            form.accept()
+        self.assertEqual(form.result(), QDialog.Accepted)
+        self.assertEqual(form.payload["cabinets"], [])
+
     def test_amendments_default_to_keeping_existing_values(self):
         from PySide6.QtCore import Qt
 

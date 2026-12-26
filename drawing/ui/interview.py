@@ -274,6 +274,7 @@ class Interview(QDialog):
             self.payload = None
             return
         text = f"已勾选 {len(chosen)} / {len(self.notes.facts)} 项"
+        missing = self.notes.omissions(self.payload)
         if self.existing is not None:
             from drawing.millwork.amendments import propose_changes
 
@@ -283,17 +284,44 @@ class Interview(QDialog):
             except ValueError as exc:
                 text += "   ·   " + str(exc)
             problems = []
+        elif missing:
+            text += f"   ·   有 {len(missing)} 个编号未带入，包括{missing[0]}。请核对范围。"
         elif problems:
             text += f"   ·   还有 {len(problems)} 项待处理。{problems[0].message}"
         else:
             text += "   ·   已填全必填项，下一步检查定位和结构。"
         self.counts.setText(text)
-        self.counts.setToolTip("\n".join(p.message for p in problems[:20]) if problems else text)
+        details = [*missing, *(p.message for p in problems[:20])]
+        self.counts.setToolTip("\n".join(details[:20]) if details else text)
         self.fresh.setEnabled(bool(chosen))
         self.apply.setEnabled(bool(chosen))
 
+    def confirm_scope(self, payload):
+        missing = self.notes.omissions(payload)
+        if not missing:
+            return True
+        preview = "\n".join(missing[:8])
+        more = f"\n另有 {len(missing) - 8} 个编号" if len(missing) > 8 else ""
+        return (
+            QMessageBox.question(
+                self,
+                "请确认木作范围",
+                f"沟通记录里有 {len(missing)} 个编号未带入需求。\n\n{preview}{more}\n\n"
+                "可能有尺寸待定、提取遗漏或未勾选的内容。选“否”返回核对，选“是”仅保留当前范围。\n"
+                "确定排除这些编号吗？",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        )
+
     def create_new(self):
-        if self.stack.currentIndex() == 1 and self.apply.isEnabled() and self.payload:
+        if (
+            self.stack.currentIndex() == 1
+            and self.apply.isEnabled()
+            and self.payload
+            and self.confirm_scope(self.payload)
+        ):
             super().accept()
 
     def accept(self):
@@ -317,6 +345,10 @@ class Interview(QDialog):
             compare.deleteLater()
             if not approved:
                 return
+            if not self.confirm_scope(compare.payload):
+                return
             self.payload = compare.payload
             self.merged = True
+        elif not self.confirm_scope(self.payload):
+            return
         super().accept()

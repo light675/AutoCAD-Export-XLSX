@@ -1,6 +1,6 @@
 # 图纸出表 · 全屋木作
 
-[**下载 Windows x64 便携版**](https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.0/CAD-Export-Windows-x64-v2.0.0.zip)　·　[空白 Word 需求书](https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.0/Millwork-Brief-zh-CN.docx)　·　[版本说明与校验值](https://github.com/light675/AutoCAD-Export-XLSX/releases/tag/v2.0.0)
+[**下载 Windows x64 便携版**](https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.1/CAD-Export-Windows-x64-v2.0.1.zip)　·　[空白 Word 需求书](https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.1/Millwork-Brief-zh-CN.docx)　·　[成果样例](https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.1/Millwork-Example-zh-CN.zip)　·　[版本说明与校验值](https://github.com/light675/AutoCAD-Export-XLSX/releases/tag/v2.0.1)
 
 **已有图纸**，拖入 CAD、下料表或扫描件，核对板件、尺寸和数量，再生成内部报价与客户单。**准备画新图**，手填需求或让 AI 整理访谈，选择一个构件试画。使用者看过校样并确认后，再生成整套图纸和两路清单。
 

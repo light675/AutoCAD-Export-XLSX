@@ -145,6 +145,23 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await c.call_tool("preview_brief_text", {"text": source, "limit": 0})).is_error)
         self.assertFalse(list(self.root.iterdir()))
 
+    async def test_incomplete_scope_cannot_appear_ready_from_other_complete_objects(self):
+        from drawing.millwork.interview import SAMPLE
+
+        async with self.client() as c:
+            raw = SAMPLE.replace("宽 1540，高 2350，总深 580", "柜宽大概 1540 左右")
+            preview = await self.call(c, "preview_brief_text", text=raw, limit=1)
+            self.assertFalse(preview["check"]["ready_for_sample"])
+            self.assertEqual(preview["omitted_count"], 1)
+            self.assertIn("C01", preview["omitted_objects"][0])
+            self.assertIn("C01", preview["check"]["next_questions"][0]["ask"])
+            self.assertEqual(preview["draft"]["cabinets"], [])
+            full = await self.call(c, "preview_brief_text", text=SAMPLE, limit=1)
+            self.assertTrue(full["check"]["ready_for_sample"])
+            self.assertEqual(full["omitted_objects"], [])
+            self.assertEqual(full["check"]["total_pieces"], 37)
+        self.assertFalse(list(self.root.iterdir()))
+
     async def test_issue_paging_and_private_brief_prompts(self):
         incomplete = {
             "project": {"customer": "仅在文件里的文字"},

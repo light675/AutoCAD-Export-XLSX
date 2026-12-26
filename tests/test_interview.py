@@ -21,6 +21,29 @@ def candidate(field, value, *, line=1, row=1, section="cabinets"):
 
 
 class Intake(unittest.TestCase):
+    def test_all_uncertain_object_is_reported_without_promoting_any_field(self):
+        raw = SAMPLE.replace("宽 1540", "宽大概 1540 左右")
+        notes = local_notes(raw + "\n鞋柜 c01，宽未确认")
+        partial = notes.draft()
+        self.assertTrue(plan_house(partial).brief.ready)
+        self.assertEqual(partial["cabinets"], [])
+        self.assertEqual(notes.omissions(partial), ["第 5 行的柜体 C01"])
+        self.assertEqual(notes.omissions(local_notes(SAMPLE).draft()), [])
+        self.assertFalse(local_notes(SAMPLE).omissions(local_notes(SAMPLE).draft()))
+
+    def test_scope_tracks_omitted_model_objects_and_section_not_just_code(self):
+        notes = validate(
+            "柜体 C08，宽 1800；门套 T02，毛洞宽 820\n插座 K01，底高 80",
+            {"items": [candidate("id", "C08")]},
+            source="AI",
+        )
+        data = notes.draft()
+        data["cabinets"].append({"id": "T02"})
+        excluded = notes.omissions(data)
+        self.assertEqual(len(excluded), 2)
+        self.assertIn("T02", excluded[0])
+        self.assertIn("K01", excluded[1])
+
     def test_full_offline_round_trip(self):
         notes = local_notes(SAMPLE)
         self.assertFalse(notes.rejected or notes.unparsed)

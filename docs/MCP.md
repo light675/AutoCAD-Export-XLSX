@@ -66,6 +66,8 @@
 
 ### 从需求书到核验表
 
+对话预览会把原话中有明确类别和编号的对象与草稿逐一核对。若某个对象没有进入草稿，`omitted_count` 会记录总数，`omitted_objects` 最多列出 80 项及行号，`check.ready_for_sample` 为 false。先让使用者确认是否保留，再补齐或明确排除。只对草稿调用 `check_brief` 时无法知道原话还提过什么，请保留预览结果。
+
 1. `millwork_fields` 返回字段与空结构。可请求 `include_example=true` 获取虚构项目。资源 `woodwork://requirements/fields` 和 `woodwork://requirements/example` 也提供相应 JSON。访谈提示名为 `millwork_interview`，旧图检查提示名为 `review_drawing`。
    可先用 `preview_brief_text` 预览客户原话，不访问文件。传 `text` 使用离线规则。AI 也可以一同传入 `items`，每项包含分组 `section`、组内对象序号 `row`、字段 `field`、原文字符串 `value` 和非空行号 `line`。序号、行号都从 1 起。编号和所属墙号分别提取。核对 `rejected`、`unparsed_count`、分页候选及其原文行号。`draft` 只预填无歧义项，仍要使用者认可。用 `check.next_questions` 追问缺漏。
 2. `check_brief` 接收 `brief` 对象，或以 `source` 指定 DOCX、JSON 或草稿号，二选一。用 `offset`、`limit` 查阅缺项与提示，结合 `issue_count` 和 `more` 核对是否已读完。允许读取详情时提供前 5 组 `next_questions`。按回复补充后重新检查。未授权详情的本地文件只列问题级别与定位。超过 110 KiB 的需求原文不随检查结果整体返回。`write_brief` 另存 Word 和 JSON。允许先保存缺项草稿。若 Word 和 JSON 被分别更改，请将确认的版本复制到工作区第一层，再按文件名重新检查。

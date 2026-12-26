@@ -9,6 +9,7 @@ import json
 from dataclasses import asdict
 
 from drawing.ai_transport import ProviderError
+from drawing.millwork.brief import Issue
 from drawing.millwork.interview import checked_notes, local_notes
 from drawing.millwork.plan import plan_house
 from drawing.millwork.questions import questions
@@ -53,6 +54,13 @@ def register_intake(expose):
         except ProviderError as exc:
             raise ValueError("文字或候选太多，请按房间分批核对。") from exc
         draft = notes.draft()
+        plan = plan_house(draft)
+        missing = notes.omissions(draft)
+        if missing:
+            plan.brief.issues[:0] = [
+                Issue(label, f"{label}没有进入草稿。是否保留？请确认范围后再补齐资料或明确排除。")
+                for label in missing
+            ]
         page = []
         for i, f in enumerate(notes.facts[offset : offset + limit], offset):
             page.append(
@@ -70,7 +78,9 @@ def register_intake(expose):
         return {
             "mode": "offline" if items is None else "checked_candidates",
             "draft": draft,
-            "check": brief_summary(plan_house(draft), draft, limit=10),
+            "check": brief_summary(plan, draft, limit=10),
+            "omitted_count": len(missing),
+            "omitted_objects": missing[:80],
             "rows": page,
             "total": len(notes.facts),
             "offset": offset,
@@ -78,5 +88,9 @@ def register_intake(expose):
             "rejected": notes.rejected,
             "unparsed_count": len(notes.unparsed),
             "unparsed": [v[:200] for v in notes.unparsed[:12]],
-            "action": "draft 仅含没有待核标记的候选，数值单位为 mm。请让使用者核对各构件、缺漏和来源，确认后再用 write_brief 保存。",
+            "action": (
+                "有原话中的编号未进入草稿。先向使用者确认是否保留这些对象，再整理原话。不要直接试画。"
+                if missing
+                else "草稿只含没有待核标记的候选，尺寸单位为 mm。请核对构件、缺漏和来源，确认后再用 write_brief 保存。"
+            ),
         }

@@ -60,6 +60,21 @@ class Notes:
     facts: tuple[Fact, ...]
     rejected: int = 0
     unparsed: tuple[str, ...] = ()
+    mentions: tuple[tuple[str, str, int], ...] = ()
+
+    def omissions(self, draft):
+        """单独核对对象范围。未采纳的编号只用来提醒，不能把整行自动写进需求。"""
+        included = {
+            (section.key, str(row.get("id", "")).strip().upper())
+            for section in SECTIONS
+            if section is not PROJECT
+            for row in draft.get(section.key, [])
+        }
+        return [
+            f"第 {line} 行的{INDEX[key].title} {code}"
+            for key, code, line in self.mentions
+            if (key, code) not in included
+        ]
 
     def draft(self, selected=None):
         """只收纳被选中的候选。相同字段出现不同的值时须二选一。"""
@@ -253,7 +268,14 @@ def validate(raw, response, *, unparsed=(), source="离线"):
     gaps = list(unparsed)
     if source == "AI":
         gaps.extend(_uncovered(lines, texts, covered, result, terms))
-    return Notes(tuple(result), rejected, tuple(gaps))
+    # 从原话独立收集编号。整段存疑或模型漏报时，剩下的构件也可能恰好齐全。
+    mentioned = {}
+    for n, parts in enumerate(texts, 1):
+        for part in parts:
+            if part.owner:
+                mentioned.setdefault((part.section, part.owner), n)
+    scope = tuple((section, code, line) for (section, code), line in mentioned.items())
+    return Notes(tuple(result), rejected, tuple(gaps), scope)
 
 
 def _item(section, row, key, raw, n):
