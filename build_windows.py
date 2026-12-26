@@ -18,6 +18,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from desktop_models import APP_TITLE, VERSION
+from drawing.manual import GUIDES
 from drawing.scans import assets
 
 ROOT = Path(__file__).resolve().parent
@@ -126,8 +127,13 @@ def branding(work):
     with Image.open(work / "icon.png") as image:
         image.save(work / "icon.ico", sizes=[(size, size) for size in (16, 24, 32, 48, 64, 128, 256)])
     app.quit()
+    version_info(work / "version.txt", APP_TITLE, "智能图纸解析 · 木作出图与报价", "CAD-Export")
+    version_info(work / "mcp-version.txt", APP_TITLE + "MCP", "图纸出表 · 本机 MCP 服务", "CAD-Export-MCP")
+
+
+def version_info(path, name, description, internal):
     version = tuple(map(int, VERSION.split("."))) + (0,)
-    (work / "version.txt").write_text(
+    path.write_text(
         f"""
 VSVersionInfo(
   ffi=FixedFileInfo(filevers={version}, prodvers={version}, mask=0x3f, flags=0, OS=0x40004,
@@ -135,10 +141,10 @@ VSVersionInfo(
   kids=[
     StringFileInfo([StringTable('080404b0', [
         StringStruct('CompanyName','light675'),
-        StringStruct('FileDescription','DXF 图纸转 Excel · 本机核查与报价'),
+        StringStruct('FileDescription','{description}'),
         StringStruct('FileVersion','{VERSION}'),
-        StringStruct('InternalName','CAD-Export'),
-        StringStruct('OriginalFilename','{APP_TITLE}.exe'),
+        StringStruct('InternalName','{internal}'),
+        StringStruct('OriginalFilename','{name}.exe'),
         StringStruct('ProductName','{APP_TITLE}'),
         StringStruct('ProductVersion','{VERSION}'),
         StringStruct('LegalCopyright','Copyright 2026 light675')
@@ -195,7 +201,10 @@ def freeze(output):
     app = output / "dist" / APP_TITLE
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(ROOT / name, app / name)
-    copy_text(RESOURCES / "guide.txt", app / "使用说明.txt")
+    for guide in GUIDES:
+        target = app / guide.output
+        target.parent.mkdir(parents=True, exist_ok=True)
+        copy_text(ROOT / guide.source, target)
     from drawing.millwork.fields import template
     from drawing.millwork.form import WORD_TEMPLATE, load_form, save_form
 
@@ -214,29 +223,48 @@ def freeze(output):
 
 
 def package(app, output):
+    from drawing.millwork.fields import template
+    from drawing.millwork.form import WORD_TEMPLATE, load_form
+
+    if load_form(app / WORD_TEMPLATE) != template():
+        raise ValueError("需求书包含非空资料，停止打包。")
+    for guide in GUIDES:
+        if (app / guide.output).read_text(encoding="utf-8-sig") != (ROOT / guide.source).read_text(
+            encoding="utf-8-sig"
+        ):
+            raise ValueError(guide.title + "没有同步到发行目录。")
     with ZipFile(output / ARCHIVE, "x", ZIP_DEFLATED, compresslevel=7) as zip_file:
         for path in sorted(app.rglob("*")):
             if not path.is_file():
                 continue
-            if path.suffix.lower() in {
-                ".dwg",
-                ".dxf",
-                ".dwf",
-                ".dwfx",
-                ".xlsx",
-                ".xls",
-                ".csv",
-                ".pdf",
-                ".bak",
-                ".xlsm",
-                ".tif",
-                ".tiff",
-                ".key",
-                ".token",
-                ".pem",
-                ".env",
-                ".gguf",
-            } or (path.name.lower() in {"company.json", "quote_config.json"}):
+            if (
+                (
+                    path.suffix.lower() in {".doc", ".docx", ".docm"}
+                    and path
+                    not in (app / WORD_TEMPLATE, app / "_internal" / "docx" / "templates" / "default.docx")
+                )
+                or path.suffix.lower()
+                in {
+                    ".dwg",
+                    ".dxf",
+                    ".dwf",
+                    ".dwfx",
+                    ".xlsx",
+                    ".xls",
+                    ".csv",
+                    ".pdf",
+                    ".bak",
+                    ".xlsm",
+                    ".tif",
+                    ".tiff",
+                    ".key",
+                    ".token",
+                    ".pem",
+                    ".env",
+                    ".gguf",
+                }
+                or (path.name.lower() in {"company.json", "quote_config.json"})
+            ):
                 raise ValueError(f"发行包不应包含数据文件 {path}")
             zip_file.write(path, path.relative_to(app.parent))
     with ZipFile(output / ARCHIVE) as zip_file:

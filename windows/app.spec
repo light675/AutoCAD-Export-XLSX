@@ -43,7 +43,7 @@ def entry(name, console):
         upx=False,
         strip=False,
         console=console,
-        version=str(work / "version.txt"),
+        version=str(work / ("mcp-version.txt" if console else "version.txt")),
         icon=[str(work / "icon.ico")],
     )
 

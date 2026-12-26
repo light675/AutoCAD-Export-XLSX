@@ -427,6 +427,36 @@ class WindowTests(unittest.TestCase):
         p.search.setText("门板")
         self.assertEqual(len(p.grid.order), 0)
 
+    def test_offline_help_wraps_code_and_searches_across_chapters(self):
+        from PySide6.QtCore import Qt, QUrl
+
+        from drawing.ui.manual import Manual
+
+        self.w.show_page(7)
+        view = Manual(self.w, Path(__file__).resolve().parents[1])
+        view.setAttribute(Qt.WA_DontShowOnScreen)
+        view.resize(654, 496)
+        view.show()
+        self.addCleanup(view.close)
+        self.app.processEvents()
+        self.assertEqual(view.chapters.currentIndex(), 2)
+        self.assertEqual(view.page.horizontalScrollBar().maximum(), 0)
+        view.follow(QUrl("MCP.md"))
+        self.assertIn("cad_status", view.page.toPlainText())
+        view.query.setText("API_TOKEN")
+        view.search()
+        self.assertEqual(view.chapters.currentIndex(), 4)
+        markers = view.page.extraSelections()
+        self.assertIn("API_TOKEN", markers[0].cursor.selectedText())
+        view.step(-1)
+        self.assertEqual(view.index, len(view.hits) - 1)
+        view.step(1)
+        self.assertEqual(view.index, 0)
+        view.query.setText("不存在的词abcdef")
+        view.search()
+        self.assertEqual(view.counter.text(), "未找到")
+        self.assertFalse(view.page.extraSelections())
+
     def test_revision_import_swap_and_filters(self):
         from drawing import examples
         from drawing.revisions.match import compare_documents

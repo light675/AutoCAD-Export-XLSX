@@ -45,3 +45,14 @@ https://github.com/pypdfium2-team/pypdfium2
 
 客户报价 PDF 使用 ReportLab，相关条款与字符处理库许可收录在相应版本目录。
 中文字体从用户计算机的字体目录读取。发行包中不另附系统字体。
+
+需求书使用 python-docx 和 lxml 生成与回读。模型上下文协议由官方 MCP Python SDK
+及 mcp-types 实现，包含在版本目录中列出的运行库。各模块的许可与声明请见各自目录。
+https://github.com/python-openxml/python-docx
+https://github.com/modelcontextprotocol/python-sdk
+
+外部组件 / Optional external components
+AutoCAD、ODA File Converter 与 AI 服务由使用者另行提供。可选本机模型包由使用者
+主动下载，使用 llama.cpp 与 Qwen3-0.6B-GGUF，相关许可见各发布方。
+https://github.com/ggml-org/llama.cpp/releases/tag/b13721
+https://huggingface.co/Qwen/Qwen3-0.6B-GGUF

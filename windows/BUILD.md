@@ -4,18 +4,25 @@
 
 ## 本地开发
 
-在仓库根目录执行。发布构建使用 Windows x64、CPython 3.14.2 和 PySide6 Essentials 6.10.1，命令行工具无需安装 Qt。使用独立环境可以避免混入电脑上其他程序的库。
+在仓库根目录执行。发布构建使用 Windows x64、CPython 3.13.14 和 PySide6 Essentials 6.10.1，命令行工具无需安装 Qt。使用独立环境可以避免混入电脑上其他程序的库。
 
 ```powershell
-py -3.14 -m venv .venv
+py -3.13 -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install --only-binary=:all: -r requirements-build.txt
 & $python -m pip check
+& $python prepare_ocr.py
 & $python -m unittest discover -s tests -b
 & $python desktop_app.py
 ```
 
-只需要桌面运行环境时可安装 `requirements-desktop.txt`。只运行原有命令行时安装 `requirements.txt` 即可，缺少 PySide6 时自动跳过界面测试。不要把私人配置、测试输出或客户图纸加入版本控制。
+只运行原有命令行时安装 `requirements.txt`。桌面和完整测试使用 `requirements-desktop.txt`，运行 MCP 而无需 Qt 时可用 `requirements-mcp.txt`。要复现发布环境请安装已锁定版本的 `requirements-build.txt`。Windows 版 PDF 使用本机中文字体。请勿提交私人配置、客户图纸、报价、模型或测试输出。
+
+### 离线资源和可选组件
+
+- `prepare_ocr.py` 从 PyPI 下载指定版本的 RapidOCR wheel，核对 SHA-256 并提取指定模型和许可。离线构建可传 `--wheel .\rapidocr-3.10.1-py3-none-any.whl` 使用已下载的原始 wheel。使用 `--dest` 指定其他位置时请同步设置 `CAD_EXPORT_OCR_MODELS`。打包后只读取程序内的 OCR 资源。
+- 读取 DWG、正式交付 DWG 与实测的依赖见[工作台说明](../docs/WORKBENCH.md)。正式出图请确认已有合法授权的 AutoCAD Core Console。默认自检不要求 AutoCAD 或模型服务。
+- 可选本机语言模型、客户资料、服务配置、商业 CAD、ODA 转换器和字体文件均不随程序提供。模型与 MCP 接入见 [MCP 指南](../docs/MCP.md)，命令行服务见 [API 指南](../docs/API.md)。
 
 ## 创建便携包
 
@@ -23,13 +30,16 @@ $python = ".\.venv\Scripts\python.exe"
 & $python build_windows.py --output .\dist\local-build
 ```
 
-输出必须指向一个新目录。构建工具用 PyInstaller 生成窗口程序及可替换的动态库，收集许可证，在限定 PATH 的独立进程里运行一次样例导出，再校验 ZIP 并生成 `SHA256SUMS.txt`。应用图标由项目代码绘制。保留整个程序目录，避免单独分发 EXE。
+输出必须指向一个新目录。构建工具用 PyInstaller 生成桌面与 MCP 两个入口，共享可替换的动态库。工具收集许可、离线模型、五章手册和空白 Word 模板，用官方 SDK 验证 stdio，在限定 PATH 的独立进程运行样例导出与功能自检，再校验 ZIP 并生成 `SHA256SUMS.txt`。应用图标由项目代码绘制。保留整个程序目录，避免单独分发 EXE。
 
 可运行隐藏窗口自检。目录须为此前不存在的路径，成功时退出码为 0。目录中会出现 `report.json`、虚构客户的样例工作簿及测试图纸。也可以在输出目录后指定测试文件，此时只处理给定文件，不加载已保存的公司资料。测试目录不要打包。
 
 ```powershell
 & $python desktop_app.py --self-test .\dist\demo-check
+& $python desktop_app.py --feature-test .\dist\feature-check
 ```
+
+功能自检在第二个空目录生成 `features.json`，覆盖扫描和人工复核、来源定位、核价与客户单、三维实体、补名、版本对照、需求试画、DXF 校订和离线帮助。它会检查试画停在用户确认页。正式发布前还需在具备条件的电脑用虚构需求演练一次真实 DWG 的保存、重新量测与差异核验。
 
 ## 公开发布使用的 Qt 源码附件
 

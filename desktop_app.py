@@ -26,14 +26,12 @@ from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
-    QDialog,
     QFileDialog,
     QMainWindow,
     QMessageBox,
     QProgressBar,
     QSizePolicy,
     QStackedWidget,
-    QTextBrowser,
     QWidget,
 )
 
@@ -50,47 +48,11 @@ def app_folder():
 
 
 def help_dialog(owner):
-    view = QDialog(owner)
-    view.setWindowTitle("使用说明")
-    view.resize(660, 580)
-    panel = layout(view, vertical=True, margin=22, gap=14)
-    panel.addWidget(label(f"{APP_TITLE}    {VERSION}", "h2"))
-    browser = QTextBrowser()
-    browser.setOpenExternalLinks(True)
-    browser.setHtml("""
-        <h3>第一次使用</h3>
-        <p>点击「试用 DXF」再点「检查并导出」，即可生成样例图和对应工作簿。「更多样例」可试用扫描件、三维检查和智能补名，或打开全部练习文件。正式使用时移除样例再添加自己的文件。</p>
-        <p>支持 DXF、下料 CSV 或 XLSX、PDF 和扫描图片。DWG 需本机安装 AutoCAD Core Console 或 ODA File Converter，仅对可信图纸的临时副本执行转换。DWF 和 DWFx 请从原始 CAD 源图另存为 DXF 或 PDF。转曲文字可以先输出为高清 PDF，再使用离线 OCR。</p>
-<p>Excel 默认识别明细表。多张明细可在「导出设置」填写工作表名。重新导入软件生成的报价表时，按行号配对台账，公式、运费和折扣需重新核对。</p>
-        <p>扫描件只生成待核明细。在核查结果中点击「对照原图」，可修正名称、尺寸和数量并保存复核版。漏读时点「框选重读」拖出完整一行。点击「保存进度」后，可从「核查结果」的「继续复核」重新打开进度文件。原图和初次导出的文件保持不变。</p>
-        <h3>填写资料和价格</h3>
-        <p>公司与客户资料选填，本次填写内容用于同批所有文件。不同客户请分批导出。客户名称留空时读取图纸标注。
-        「记住公司资料」只在本机保存公司栏和标志路径，取消勾选即可删除。请妥善保管生成的文件。</p>
-        <p>在「导出设置」填写报价标题、默认单价或板材限制。初次请先试用默认图层。若图框无法识别，可输入实际图层名称再试。</p>
-        <h3>如何核对</h3>
-        <p>检查顺序建议为客户与版本、规格和数量、单价。问题数与待核明细行数是两种统计，一条问题可能对应多行。
-        对照图纸的布局、坐标和句柄检查来源。部分标注只有图框位置。双击带有板件编号的问题可筛选同编号明细。</p>
-        <p>二项尺寸核对页保留只写了两项尺寸的图纸标注，不进入报价。产品小计是导出时的计入金额，不含附加费，缺价时不显示小计。</p>
-        <p>在 Excel 或 WPS 打开工作簿计算公式。报价页 M 列可改为计入、待核或排除，只有计入行参与合计。
-        分类单价页可批量填价，报价页 J 列可单独改价。漏价时显示待补全。无板件时会整理可识别的目录、材料和文字。</p>
-        <p>点「打开目录」可找回文件。新导出会自动编号，保留原图和已填价格。关闭软件后可在输出目录重新打开工作簿。</p>
-        <h3>柜体三维检查</h3>
-        <p>在「三维柜体」可按尺寸建柜、导入三维 DWG、DXF 或板件坐标表。点击「保存模型」可取得 CSV 或 JSON 模板。选中问题高亮相应的板件，双击板件可编辑尺寸、位置和铰链方向。</p>
-        <p>二维下料表若有整柜外廓，可从核查结果进入推演，先确认三项尺寸顺序。推演只检查当前假设。三维几何检查不替代承载力、五金和安装安全验算。</p>
-        <h3>在已有表格中补名称</h3>
-        <p>切换到「智能补名」，选择待补 CSV 或 XLSX。可另选一份 DWG、DXF 或已命名表格作为参考，或用上次导出作参考。分析后勾选要采纳的行，也能双击名称手改。另存副本时只写入原本缺名的单元格。</p>
-        <p>AI 辅助是可选功能。兼容 Chat Completions 接口，点击发送前可预览数据。程序只发出匿名行号、尺寸、数量和词表内的关键词。密钥仅在当前打开期间使用，AI 建议需要逐条采纳。</p>
-        <h3>本机 API</h3>
-<p>在「导出设置」最下方启动开发者接口。只接受本机程序持令牌访问。接口不会自动访问模型，退出时服务关闭。操作示例见软件包内 API 指南。</p>
-        <h3>开源与许可</h3>
-        <p>原作者 light675 · <a href="https://github.com/light675/AutoCAD-Export-XLSX">项目主页</a> · Apache License 2.0。
-        分发二次开发版本时须保留适用的原作者署名，详见 LICENSE 和 NOTICE。</p>
-        <p>界面动态使用 Qt、PySide6 和 Shiboken（LGPL v3）。允许替换兼容版本并为调试修改而进行逆向工程。
-        发行包附带第三方许可及相应源代码获取方式。</p>
-    """)
-    panel.addWidget(browser, 1)
-    panel.addWidget(button("知道了", view.accept, "primary"), 0, Qt.AlignRight)
+    from drawing.ui.manual import Manual
+
+    view = Manual(owner, app_folder())
     view.exec()
+    view.deleteLater()
 
 
 class Window(QMainWindow):

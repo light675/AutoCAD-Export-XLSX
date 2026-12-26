@@ -258,6 +258,31 @@ def correction_test(samples, root, window):
         page.dirty = False
 
 
+def manual_test(window, app):
+    import sys
+
+    from PySide6.QtCore import Qt
+
+    from .ui.manual import Manual
+
+    folder = (
+        Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+    )
+    view = Manual(window, folder)
+    view.setAttribute(Qt.WA_DontShowOnScreen)
+    try:
+        view.show()
+        app.processEvents()
+        require(all(d.characterCount() > 700 for d in view.documents), "打包时遗漏了指南")
+        view.query.setText("submit_dwg_review")
+        view.search()
+        require(view.chapters.currentIndex() == 3 and view.hits, "手册全文检索失败")
+        return len(view.documents)
+    finally:
+        view.close()
+        view.deleteLater()
+
+
 def run(app, owner, folder):
     from PySide6.QtCore import Qt
 
@@ -284,6 +309,7 @@ def run(app, owner, folder):
         app.processEvents()
         report.update(millwork_test(samples, root, window, app))
         report.update(correction_test(samples, root, window))
+        report["manual_chapters"] = manual_test(window, app)
         report["routes"] = len(specification()["paths"])
         (root / "features.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return 0
