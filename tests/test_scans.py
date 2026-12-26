@@ -191,6 +191,28 @@ class RealRecognition(unittest.TestCase):
             raise unittest.SkipTest(str(exc)) from exc
         cls.engine = OfflineOCR()
 
+    def test_bidirectional_notes_are_not_reversed(self):
+        from PIL import ImageDraw
+
+        from drawing.scans.demo import chinese_font
+
+        page = Image.new("RGB", (1440, 1000), "white")
+        font = chinese_font(36)
+        for i, rotation in enumerate((90, 270, 0, 180)):
+            label = Image.new("RGB", (600, 84), "white")
+            ImageDraw.Draw(label).text(
+                (300, 42), f"G0{i + 1}  侧板  {1730 + i}×420×18={i + 1}", font=font, anchor="mm", fill="black"
+            )
+            page.paste(
+                label.rotate(rotation, expand=True), ((150, 410, 720, 720)[i], (170, 170, 210, 510)[i])
+            )
+        page = read_page(page, 1, ScanSettings(), self.engine)
+        rows = [r for line in readings(page.words) for r in line.rows]
+        self.assertEqual(
+            sorted((str(r["长(mm)"]), str(r["数量"])) for r in rows),
+            [(str(1730 + i), str(i + 1)) for i in range(4)],
+        )
+
     def test_recognition_rotation_and_tilt(self):
         for rotation in (0, 90, 180, 270, 3):
             with self.subTest(angle=rotation):

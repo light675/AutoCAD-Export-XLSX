@@ -125,6 +125,14 @@ class OfflineOCR:
     def orientation(self, img, boxes: list[Region]) -> int:
         """用较长的文字行判断整页方向，排除单个数字及竖向尺寸的干扰。"""
         vectors = [b for b in boxes if max(b.width, b.height) > 1.55 * min(b.width, b.height)]
+        # 短刻度线和独立数字不能压倒几行明确的横排或竖排标注。
+        labels = [
+            b
+            for b in vectors
+            if max(b.width, b.height) >= 52 and max(b.width, b.height) >= 2.2 * min(b.width, b.height)
+        ]
+        if len(labels) >= 3:
+            vectors = labels
         if not vectors:
             return 0
         vertical = sum(b.height > b.width for b in vectors) > len(vectors) * 0.62
@@ -136,6 +144,20 @@ class OfflineOCR:
         if votes[:, 1].mean() > 0.62:
             angle += 180
         return angle
+
+    def _orient_lines(self, pairs):
+        """混排图中每个长框分别验向。对短数字、小字和不确定方向维持整页选择。"""
+        candidates = [
+            (i, crop)
+            for i, (_, crop) in enumerate(pairs)
+            if crop.shape[1] >= max(52, 2.6 * crop.shape[0]) and crop.shape[0] >= 7
+        ]
+        for start in range(0, len(candidates), 16):
+            batch = candidates[start : start + 16]
+            votes = _run(self.classifier, _batch([crop for _, crop in batch], 192))
+            for (index, crop), scores in zip(batch, votes):
+                if scores[1] > 0.975:
+                    pairs[index] = (pairs[index][0], rotate(crop, 180))
 
     def recognize(self, img, boxes: list[Region], progress: Progress = lambda _: None) -> list[Word]:
         words = self._recognize(img, boxes, progress)
@@ -151,6 +173,7 @@ class OfflineOCR:
             if b.height > 1.55 * b.width:
                 crop = rotate(crop, 270)
             pairs.append((b, crop))
+        self._orient_lines(pairs)
         pairs.sort(key=lambda item: item[1].shape[1] / item[1].shape[0])
         words = []
         i = 0
