@@ -38,6 +38,40 @@ def scan_test(samples, root):
     return {"ocr_pages": len(review.pages), "ocr_pending": n, "ocr_items": result.counts["ocr_cells"]}
 
 
+def scanner_test(samples, root, window):
+    """验证原稿到工作台的连接。自检绝不弹出设备窗口或操作进纸器。"""
+    import sys
+
+    from .scans.acquire import _windows, store
+    from .scans.stack import merge_images
+    from .ui.scanner import ScannerDialog
+
+    dialog = ScannerDialog(window, root)
+    source = samples / examples.IMAGE
+    received = False
+    if sys.platform == "win32":
+        try:
+            with _windows() as dispatch:
+                image = dispatch("WIA.ImageFile")
+                image.LoadFile(str(source))
+                shot = store(image, dialog.folder)
+                image = None
+        except ValueError as exc:
+            if "0x80040154" not in str(exc) and "系统未注册" not in str(exc):
+                raise
+        else:
+            require(shot.pages == 1 and shot.path.read_bytes() == source.read_bytes(), "采集原稿回读失败")
+            dialog.add(source, "样例")
+            dialog.add(shot.path, "原稿")
+            require(dialog.bundle.isEnabled(), "无法合并扫描件")
+            combined = merge_images(dialog.paths, dialog.folder)
+            require(combined.exists(), "未保存多页原稿")
+            received = True
+    dialog.close()
+    dialog.deleteLater()
+    return {"wia_image_roundtrip": received}
+
+
 def names_test(samples, root, window):
     from openpyxl import load_workbook
 
@@ -338,6 +372,7 @@ def run(app, owner, folder):
         window.show()
         samples = examples.create_examples(root)
         report = scan_test(samples, root)
+        report.update(scanner_test(samples, root, window))
         report.update(locator_test(samples, root, window, app))
         report.update(names_test(samples, root, window))
         report.update(compare_test(samples, root, window, app))

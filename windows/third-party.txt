@@ -51,6 +51,9 @@ https://github.com/pypdfium2-team/pypdfium2
 https://github.com/python-openxml/python-docx
 https://github.com/modelcontextprotocol/python-sdk
 
+扫描仪入口通过 pywin32 调用 Windows 自带的 WIA 图像采集接口。设备驱动由设备供应商提供。
+https://github.com/mhammond/pywin32
+
 外部组件 / Optional external components
 AutoCAD、ODA File Converter 与 AI 服务由使用者另行提供。可选本机模型包由使用者
 主动下载，使用 llama.cpp 与 Qwen3-0.6B-GGUF，相关许可见各发布方。

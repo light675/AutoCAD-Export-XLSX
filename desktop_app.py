@@ -153,6 +153,9 @@ class Window(QMainWindow):
         self.active_settings = label("", "small")
         heading.addWidget(self.active_settings)
         heading.addSpacing(5)
+        self.scanner = button("扫描仪", self.scan_input, "flat", "search")
+        self.scanner.setToolTip("连接 Windows 扫描仪或选择扫描文件")
+        heading.addWidget(self.scanner)
         self.options = button("导出设置", lambda: self.show_page(2), "flat", "settings")
         heading.addWidget(self.options)
         body.addLayout(heading)
@@ -347,10 +350,17 @@ class Window(QMainWindow):
                     else ""
                 )
             self.sidebar.setFixedWidth(166 if self.width() < 1050 else 194)
-            self.active_settings.setVisible(self.width() >= 950)
+            self.active_settings.setVisible(self.width() >= 1040)
             self.sources.picture.setVisible(self.width() >= 880)
             self.results.set_compact(self.height() < 590)
             QTimer.singleShot(0, self.update_folder)
+
+    def scan_input(self):
+        if self.jobs.active:
+            return
+        from drawing.ui.scanner import scan_documents
+
+        scan_documents(self)
 
     def choose_output(self):
         path = QFileDialog.getExistingDirectory(
@@ -458,6 +468,7 @@ class Window(QMainWindow):
         self.sources.lock(state)
         self.details.setEnabled(not state)
         self.options.setEnabled(not state)
+        self.scanner.setEnabled(not state)
         for item in self.nav[1:]:
             item.setEnabled(not state)
         for widget in (self.run_button, self.output_panel):
