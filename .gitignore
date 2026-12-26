@@ -67,3 +67,10 @@ local-config.json
 *.ggml
 *.dll
 离线补名/
+
+# 仅提交构建规则，不提交实际项目和需求文档
+!windows/app.spec
+*.docx
+*.docm
+图纸出表成果/
+*.json.tmp

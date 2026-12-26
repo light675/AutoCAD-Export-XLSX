@@ -40,6 +40,7 @@ LICENSE_PACKAGES = (
     "defusedxml",
     "reportlab",
     "charset-normalizer",
+    "python-docx",
 )
 SCAN_PACKAGES = ("onnxruntime", "opencv-python-headless", "pypdfium2", "flatbuffers", "protobuf")
 
@@ -55,7 +56,13 @@ def collect_licenses(folder, *, include_scans=False):
         shutil.copyfile(RESOURCES / name, folder / name)
     copy_text(RESOURCES / "third-party.txt", folder / "第三方声明.txt")
     shutil.copyfile(Path(sys.base_prefix) / "LICENSE.txt", folder / f"Python-{platform.python_version()}.txt")
-    packages = LICENSE_PACKAGES
+    # MCP 运行时使用固定的 wheel 清单，连同间接依赖一并附上许可。
+    mcp_packages = tuple(
+        line.split("==", 1)[0]
+        for line in (ROOT / "requirements-mcp.txt").read_text(encoding="utf-8").splitlines()
+        if "==" in line and not line.startswith("#")
+    )
+    packages = tuple(dict.fromkeys((*LICENSE_PACKAGES, *mcp_packages)))
     if include_scans:
         packages += SCAN_PACKAGES
         models = folder / f"PP-OCR-RapidOCR-{assets.EDITION}"
@@ -159,60 +166,42 @@ def freeze(output):
     work = output / "build"
     work.mkdir()
     branding(work)
+    src = assets.model_dir().resolve()
+    for filename, digest in assets.CHECKSUMS.items():
+        source = src / filename
+        if not source.is_file() or sha256(source) != digest:
+            raise ValueError(f"模型 {filename} 缺失或不匹配。请先运行 prepare_ocr.py。")
+    env = clean_environment()
+    env["PATH"] = os.pathsep.join((str(Path(sys.executable).parent), sys.base_prefix, env["PATH"]))
+    env.update(
+        PYTHONUTF8="1",
+        CAD_BUILD_WORK=str(work),
+        CAD_BUILD_MODELS=str(src),
+        CAD_BUILD_FILES=";".join(assets.CHECKSUMS),
+    )
     command = [
         sys.executable,
         "-m",
         "PyInstaller",
-        "--onedir",
-        "--windowed",
-        "--noupx",
-        "--name",
-        APP_TITLE,
-        "--icon",
-        str(work / "icon.ico"),
-        "--version-file",
-        str(work / "version.txt"),
         "--workpath",
-        str(work),
-        "--specpath",
         str(work),
         "--distpath",
         str(output / "dist"),
         "--log-level",
         "WARN",
+        str(RESOURCES / "app.spec"),
     ]
-    for name in (
-        "PyQt5",
-        "PyQt6",
-        "PySide2",
-        "PySide6.QtQml",
-        "PySide6.QtQuick",
-        "PySide6.QtWebEngineCore",
-        "matplotlib",
-        "scipy",
-        "pandas",
-        "IPython",
-        "tkinter",
-        "pytest",
-        "torch",
-    ):
-        command.extend(("--exclude-module", name))
-    for filename, digest in assets.CHECKSUMS.items():
-        source = assets.model_dir().resolve() / filename
-        if not source.is_file() or sha256(source) != digest:
-            raise ValueError(f"模型 {filename} 缺失或不匹配。请先运行 prepare_ocr.py。")
-        command.extend(("--add-data", f"{source}:ocr_models"))
-    for lib in ("onnxruntime", "pypdfium2_raw"):
-        command.extend(("--collect-binaries", lib))
-    command.extend(("--collect-data", "pypdfium2_raw"))
-    env = clean_environment()
-    env["PATH"] = os.pathsep.join((str(Path(sys.executable).parent), sys.base_prefix, env["PATH"]))
-    env["PYTHONUTF8"] = "1"
-    subprocess.run([*command, str(ROOT / "desktop_app.py")], check=True, cwd=ROOT, env=env)
+    subprocess.run(command, check=True, cwd=ROOT, env=env)
     app = output / "dist" / APP_TITLE
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(ROOT / name, app / name)
     copy_text(RESOURCES / "guide.txt", app / "使用说明.txt")
+    from drawing.millwork.fields import template
+    from drawing.millwork.form import WORD_TEMPLATE, load_form, save_form
+
+    form = save_form(template(), app / WORD_TEMPLATE)
+    if load_form(form) != template():
+        raise ValueError("空白需求书回读失败。")
     collect_licenses(app / "第三方许可", include_scans=True)
     internal = app / "_internal"
     # OpenCV 的视频插件与图片处理无关，避免附带视频编解码器。
