@@ -14,6 +14,11 @@ from drawing.tabular import Sheet
 from quote_data import expand_spec
 
 IGNORE_TITLES = {
+    "实测索引",
+    "板件定位",
+    "逐项核对",
+    "核验提示",
+    "AI 复核",
     "三维板件",
     "扫描原文",
     "文字定位",

@@ -1,0 +1,393 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
+"""下料、实测和交叉核验工作簿。数据取自两次读取，项目资料只用于补充来源。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+
+import workbook_style as S
+from drawing.files import publish_copy
+
+from .evidence import Review, audit_id
+from .inspection import TOLERANCE, Audit, Reading
+from .plan import Plan, fmt
+
+STATES = {
+    "一致": (S.MINT, S.TEAL),
+    "差异": (S.ERROR, S.RED),
+    "需复核": (S.WARN, S.AMBER),
+    "未复核": (S.MIST, S.MUTED),
+    "提示": (S.WARN, S.AMBER),
+    "未测量": (S.WARN, S.AMBER),
+    "异常": (S.ERROR, S.RED),
+    "未核对": (S.MIST, S.MUTED),
+}
+
+
+def _table(book, name, title, subtitle, headers, widths, rows, *, flags=()):
+    ws = book.create_sheet(name)
+    S.table_header(ws, title, subtitle, headers, widths, freeze=2, count=len(rows))
+    if sum(widths) <= 125:
+        ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
+    ws.sheet_properties.tabColor = S.TEAL
+    for index, row in enumerate(rows, 5):
+        height = 25
+        for col, (val, w) in enumerate(zip(row, widths, strict=True), 1):
+            bg = S.PAPER if index % 2 else S.MIST
+            color = S.TEXT
+            if col in flags:
+                bg, color = STATES.get(val, (bg, color))
+            numeric = isinstance(val, (int, float))
+            center = not numeric and w <= 16
+            S.put(
+                ws,
+                index,
+                col,
+                val,
+                bg=bg,
+                color=color,
+                bold=col in flags,
+                wrap=not numeric,
+                indent=0 if center or numeric else 1,
+                align="right" if numeric else "center" if center else "left",
+                bottom=S.RULE,
+                fmt=S.numeric_format(val),
+            )
+            if isinstance(val, str):
+                height = max(height, S.height_for(val, w - 3))
+        ws.row_dimensions[index].height = height
+    return ws
+
+
+def _mark(book, path):
+    book.properties.creator = "图纸出表"
+    book.properties.lastModifiedBy = "图纸出表"
+    book.save(path)
+    check = load_workbook(path, read_only=True, data_only=False)
+    try:
+        if check.sheetnames != book.sheetnames:
+            raise ValueError("工作簿缺少核验信息。")
+        for sheet in check.worksheets:
+            if any(c.data_type in ("f", "e") for row in sheet for c in row):
+                raise ValueError("核验表中发现异常公式或错误值。")
+    finally:
+        check.close()
+
+
+def _book():
+    book = Workbook()
+    book.remove(book.active)
+    return book
+
+
+@dataclass
+class Report:
+    audit: Audit
+    plan: Plan | None = None
+    review: Review | None = None
+    sample: bool = False
+    reviewer: str = ""
+
+    def __post_init__(self):
+        if self.review and self.review.audit_id != audit_id(self.audit):
+            raise ValueError("AI 复核与本次文件指纹不符。")
+
+    @property
+    def notes(self):
+        return self.review.by_code() if self.review else {}
+
+    @property
+    def subject(self):
+        if not self.plan:
+            return "独立文件核验"
+        p = self.plan.project
+        return "    ".join(t for t in (p.get("company"), p["title"], p.get("customer"), p["revision"]) if t)
+
+    @property
+    def prefix(self):
+        return "试画    /    " if self.sample else ""
+
+    def source(self, book, reading: Reading, *, dwg):
+        title = "DWG 实测" if dwg else "DXF 算法"
+        head = [
+            "部件编号",
+            "部件名称",
+            "长(mm)",
+            "宽(mm)",
+            "厚(mm)",
+            "数量",
+            "墙号",
+            "构件",
+            "材质饰面",
+            "纹理",
+            "实体句柄",
+        ]
+        widths = [14, 17, 13, 13, 12, 10, 12, 13, 23, 12, 25]
+        units = {p.code: p for p in self.plan.pieces} if self.plan else {}
+        notes = self.notes
+        if dwg:
+            head += ["AI 意见"]
+            widths += [12]
+        rows = []
+        for m in reading.parts:
+            ref = units.get(m.code)
+            spec = (ref.wall, ref.owner, ref.material, ref.grain) if ref else ("", "", "", "")
+            handles = "、".join(m.handles[:9]) + (" 等" if len(m.handles) > 9 else "")
+            row = [m.code, m.name, *m.size, m.quantity, *spec, handles]
+            if dwg:
+                row.append(notes[m.code].conclusion if m.code in notes else "未复核")
+            rows.append(row)
+        count = sum(m.quantity for m in reading.parts)
+        info = (
+            "按板件轮廓、厚度与身份标记分组。每件句柄见实测索引。" if dwg else "从 AX-PART 图层读取下料公式。"
+        )
+        if self.plan:
+            info += "墙号、构件与饰面来自需求书。"
+        if reading.errors:
+            info += f"有 {len(reading.errors)} 处异常，请先看核验提示。"
+        _table(
+            book,
+            title,
+            self.prefix + title + f"下料表    /    {count} 件",
+            self.subject + "\n" + info,
+            head,
+            widths,
+            rows,
+            flags=(12,) if dwg else (),
+        )
+        if dwg:
+            _table(
+                book,
+                "实测索引",
+                "板件实体索引",
+                "各实体按句柄定位。长宽取自板件的 X、Y 方向，厚度取自挤出厚度。",
+                ("板号", "名称", "实体句柄", "长度 mm", "宽度 mm", "厚度 mm"),
+                (16, 22, 24, 16, 16, 16),
+                [(m.code, m.name, h, *m.size) for m in reading.parts for h in m.handles],
+            )
+            if self.review:
+                self.opinions(book)
+        if reading.errors:
+            self.alerts(book, reading.errors, with_plan=False)
+
+    def alerts(self, book, errors, *, with_plan=True):
+        rows = [("异常", "图纸测量", s) for s in errors]
+        if with_plan and self.plan:
+            rows.extend((s.level, s.field, s.message) for s in self.plan.brief.issues)
+        if rows:
+            _table(
+                book,
+                "核验提示",
+                "需人工处理的项目",
+                "图纸错误可阻止核验。原板、开启方向和工艺提示仍需人工复核。",
+                ("状态", "定位", "具体说明"),
+                (16, 24, 84),
+                rows,
+                flags=(1,),
+            )
+
+    def opinions(self, book):
+        notes = self.notes
+        rows = [
+            (r.code, "差异" if r.fields else "一致", notes[r.code].conclusion, notes[r.code].reason)
+            for r in self.audit.items
+        ]
+        _table(
+            book,
+            "AI 复核",
+            "AI 逐项复核意见",
+            "模型    " + self.review.model + "\n复核意见由 MCP 客户端提交，不会更改实际量测结果。",
+            ("板号", "算法结果", "AI 意见", "核对依据与建议"),
+            (14, 15, 16, 86),
+            rows,
+            flags=(2, 3),
+        )
+
+    def summary(self, book):
+        a = self.audit
+        counts = a.summary()
+        cover = book.create_sheet("核验概览")
+        S.widths(cover, [19] * 6)
+        cover.sheet_properties.tabColor = S.INK
+
+        def wide(r, label, desc, warning=False):
+            bg, color = (S.WARN, S.AMBER) if warning else (S.MINT, S.TEAL)
+            S.span(cover, r, 1, 1, label, bg=bg, color=color, bold=True, align="center", wrap=True)
+            S.span(cover, r, 2, 6, desc, bg=S.MIST, color=S.TEXT, indent=1, wrap=True, bottom=S.PAPER)
+            cover.row_dimensions[r].height = S.height_for(desc, 85, minimum=32)
+
+        S.span(
+            cover,
+            1,
+            1,
+            6,
+            self.prefix + "板件交叉核验",
+            bg=S.INK,
+            color=S.PAPER,
+            bold=True,
+            size=18,
+            indent=1,
+        )
+        cover.row_dimensions[1].height = 45
+        wide(2, "项目", self.subject)
+        wide(
+            3,
+            "校样状态",
+            "仅供试画，等待使用者确认。"
+            if self.sample
+            else "试画确认人    " + self.reviewer
+            if self.reviewer
+            else "独立复核，未读取试画确认。",
+        )
+        labels = [
+            ("DXF 公式", counts["DXF件数"], "件"),
+            ("DWG 实测", counts["DWG件数"], "件"),
+            ("不一致", counts["差异"], "条"),
+        ]
+        cover.row_dimensions[4].height = 10
+        for i, (key, value, unit) in enumerate(labels):
+            first = i * 2 + 1
+            bg, color = (
+                (S.ERROR, S.RED) if i == 2 and value else (S.MINT, S.TEAL) if i == 1 else (S.MIST, S.INK)
+            )
+            for r, s, size in [(5, key, 10), (6, f"{value:,} {unit}", 16)]:
+                S.span(
+                    cover, r, first, first + 1, s, bg=bg, color=color, bold=True, align="center", size=size
+                )
+                cover.row_dimensions[r].height = 22 if r == 5 else 34
+        cover.row_dimensions[7].height = 10
+        wide(
+            8,
+            "核验结论",
+            f"一致 {counts['一致']} 条，差异 {len(a.differences)} 条，无法核验 {len(a.errors)} 处。"
+            + ("两路数据一致。" if a.matches else "请先核查图纸与实测异常。"),
+            not a.matches,
+        )
+        wide(
+            9,
+            "核验口径",
+            f"同号匹配名称、长宽方向、厚度与数量。长宽厚各允许 {TOLERANCE:g} mm 误差，同号多规格需逐一核对。",
+        )
+        if self.review:
+            flagged = sum(n.conclusion != "一致" for n in self.review.notes)
+            wide(
+                10,
+                "AI 复核",
+                f"{self.review.model}    已返回 {len(self.review.notes)} 条意见，{flagged} 条建议另行核查。",
+                bool(flagged),
+            )
+        else:
+            wide(10, "AI 复核", "尚未收到 AI 意见。可通过 MCP 对交付图重新测量后提交逐项复核。", True)
+        wide(
+            11,
+            "复核范围",
+            "实测覆盖 AX-CUT 下的矩形板件及 AX-ID 标记。未校核五金、承载、现场复尺和加工余量。",
+        )
+        wide(12, "DXF 指纹", a.dxf_id)
+        wide(13, "DWG 指纹", a.dwg_id)
+        if self.plan:
+            wide(14, "需求书指纹", self.plan.brief.digest)
+        for col, name in ((1, "逐项核对"), (3, "DXF 算法"), (5, "DWG 实测")):
+            cell = S.span(cover, 16, col, col + 1, "打开" + name, bg=S.MINT, align="center")
+            S.link(cell, name, "A1")
+        cover.row_dimensions[16].height = 34
+        S.setup(cover, "A1:F16", landscape=True, one_page=True)
+
+    def comparison(self, book):
+        def spec(m):
+            if not m:
+                return "缺失或不唯一"
+            return m.name + "\n" + " × ".join(map(fmt, m.size)) + f"   /   {m.quantity} 件"
+
+        rows = []
+        notes = self.notes
+        for r in sorted(self.audit.items, key=lambda i: (not i.fields, i.code)):
+            delta = ""
+            if r.fields and r.left and r.right:
+                delta = "  ".join(
+                    f"{k} {a - b:+.3f}"
+                    for k, a, b in zip(("长", "宽", "厚"), r.right.size, r.left.size)
+                    if abs(a - b) > TOLERANCE + 1e-8
+                )
+                if r.right.quantity != r.left.quantity:
+                    delta += f" 件数 {r.right.quantity - r.left.quantity:+d}"
+            rows.append(
+                (
+                    r.code,
+                    "差异" if r.fields else "一致",
+                    "、".join(r.fields),
+                    spec(r.left),
+                    spec(r.right),
+                    delta.strip(),
+                    notes[r.code].conclusion if r.code in notes else "未复核",
+                )
+            )
+        _table(
+            book,
+            "逐项核对",
+            "DXF 下料公式与 DWG 板件实测",
+            "差异优先。尺寸为长 × 宽 × 厚，单位 mm。差值按 DWG 实测减 DXF 公式计算。",
+            ("板号", "结论", "差异项", "DXF 标注", "DWG 实测", "差值", "AI 意见"),
+            (14, 13, 22, 36, 36, 21, 14),
+            rows,
+            flags=(2, 7),
+        )
+        self.alerts(book, self.audit.errors)
+        if self.plan:
+            rows = [
+                (
+                    u.wall,
+                    u.key,
+                    item.code,
+                    item.kind,
+                    item.box.x,
+                    item.box.z,
+                    item.box.w,
+                    item.box.h,
+                    item.depth,
+                )
+                for u in self.plan.units
+                for item in u.positions
+            ]
+            from drawing.cabinet.model import ROLES
+
+            names = {**ROLES, "cladding": "护墙板", "jamb": "门套立板", "header": "门套横板"}
+            _table(
+                book,
+                "板件定位",
+                "板件安装位置",
+                "按需求生成。X、Z 为立面左下角，正视宽高与下料方向可能不同，单位 mm。",
+                ("墙号", "构件", "板号", "用途", "左距 X", "底高 Z", "正视宽", "正视高", "进深"),
+                (14, 14, 12, 16, 16, 16, 16, 16, 15),
+                [(w, u, c, names.get(k, k), *(round(v, 3) for v in dims)) for w, u, c, k, *dims in rows],
+            )
+
+    def save(self, folder: Path, *, review_only=False):
+        outputs = []
+        if not review_only:
+            book = _book()
+            self.source(book, self.audit.formulas, dwg=False)
+            outputs.append(publish_copy(folder / "01_DXF算法下料表.xlsx", lambda path: _mark(book, path)))
+        book = _book()
+        self.source(book, self.audit.measurements, dwg=True)
+        suffix = "与AI复核" if self.review else ""
+        outputs.append(publish_copy(folder / f"02_DWG实测{suffix}.xlsx", lambda path: _mark(book, path)))
+        book = _book()
+        self.summary(book)
+        self.comparison(book)
+        self.source(book, Reading(self.audit.formulas.parts), dwg=False)
+        self.source(book, Reading(self.audit.measurements.parts), dwg=True)
+        outputs.append(publish_copy(folder / f"03_交叉核验{suffix}.xlsx", lambda path: _mark(book, path)))
+        return outputs
+
+
+def dxf_sample(path, plan, read):
+    book = _book()
+    report = Report(Audit(read, Reading(), []), plan, sample=True)
+    report.source(book, read, dwg=False)
+    return publish_copy(path, lambda dest: _mark(book, dest))
