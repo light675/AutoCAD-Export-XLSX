@@ -62,8 +62,9 @@ class Sources(QFrame):
         self.clear = button("清空", self.reset, "bare")
         self.add = button("添加文件", self.browse, "flat", "plus")
         self.more = button("添加文件夹", self.directory, "flat", "folder")
-        self.sample = button("试用样例", lambda: self.append([None]), "flat", "sample")
-        for w in (self.count, self.clear, self.more, self.add, self.sample):
+        self.sample = button("试用 DXF", lambda: self.append([None]), "flat", "sample")
+        self.gallery = button("更多样例", style="flat")
+        for w in (self.count, self.clear, self.more, self.add, self.sample, self.gallery):
             header.addWidget(w)
         outer.addLayout(header)
         self.zone = frame("drop")
@@ -139,6 +140,7 @@ class Sources(QFrame):
             w.setVisible(not empty)
         self.zone.setVisible(empty)
         self.sample.setVisible(empty)
+        self.gallery.setVisible(empty)
         self.count.setText(f"{len(self.files)} 个文件")
         self.table.setRowCount(0)
         self.table.setRowCount(len(self.files))
@@ -177,7 +179,7 @@ class Sources(QFrame):
 
     def lock(self, value):
         self.enabled = not value
-        for w in (self.clear, self.add, self.more, self.sample, self.zone):
+        for w in (self.clear, self.add, self.more, self.sample, self.gallery, self.zone):
             w.setEnabled(not value)
         for row in range(self.table.rowCount()):
             self.table.cellWidget(row, 3).setEnabled(not value)

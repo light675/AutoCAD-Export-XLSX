@@ -1,0 +1,161 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
+"""仅创建虚构的练习文件。与实际导入走相同入口，不依赖仓库内的示例数据。"""
+
+from __future__ import annotations
+
+import csv
+import tempfile
+from dataclasses import replace
+from pathlib import Path
+
+from desktop_models import DEMO_NAME
+from export_cli import unused
+
+from .cabinet.layout import Design, build
+from .cabinet.model import Assembly
+
+IMAGE = "玄关柜 · 扫描表.png"
+PDF = "玄关柜 · 双页方向练习.pdf"
+NORMAL = "双列柜 · 坐标模板.csv"
+ERRORS = "双列柜 · 错位检查.json"
+SOLIDS = "双列柜 · 三维实体.dxf"
+TARGET = "待补名称.xlsx"
+REFERENCE = "已核参考表.csv"
+
+GUIDE = """图纸出表  |  离线练习文件
+
+本目录均为软件生成的虚构样例。请勿用作实际报价或生产依据。
+
+1. 导出工作台
+   导入「样例 · 客厅柜.dxf」。检查同编号不同尺寸、漏写数量和复尺提示。
+   导入「玄关柜 · 扫描表.png」。4 行表格和表外 1 行标注需要逐项核对。
+   「玄关柜 · 双页方向练习.pdf」是同一页的两个方向，用于测试旋转，不能合计下料。
+   若设置过起止页或固定角度，请先恢复从第 1 页开始和自动方向。
+
+2. 三维柜体
+   导入「双列柜 · 坐标模板.csv」，查看 16 块板的位置、接触和铰链方向。
+   导入「双列柜 · 错位检查.json」，对照两处故意改动的层板，查看干涉和开门轨迹。
+   「双列柜 · 三维实体.dxf」是同一错位样例的三维实体，未提供铰链方向和柜体边界。
+   该图可直接拖入工作台，或在三维柜体中单独打开。
+
+3. 智能补名
+   选择「待补名称.xlsx」和「已核参考表.csv」。核对原文、同号同规格和冲突项。
+   勾选要采用的名称或手工填写，另存为新副本。对比原表中的前两列、备注和公式。
+"""
+
+
+def cabinet_example(*, faulty: bool) -> Assembly:
+    model = build(Design(width=1600, height=2150, dividers=1, doors=4), source="双列柜示例")
+    if faulty:
+        model.panels[5] = replace(model.panels[5], center=(400, 280, 540))
+        model.panels[7] = replace(model.panels[7], size=(790, 531, 18))
+        model.notes.append("虚构示例。P006 向前错位，P008 尺寸偏大。")
+    return model
+
+
+def _solids(path: Path, model: Assembly):
+    import ezdxf
+    from ezdxf.acis import api
+    from ezdxf.render import forms
+
+    doc = ezdxf.new("R2018", units=4)
+    for i, part in enumerate(model.panels):
+        layer = f"{part.code} {part.name}"
+        doc.layers.add(layer, color=(i % 6) + 1)
+        mesh = forms.cube().scale(*part.size).translate(*part.center)
+        entity = doc.modelspace().add_3dsolid(dxfattribs={"layer": layer})
+        api.export_dxf(entity, [api.body_from_mesh(mesh)])
+    doc.saveas(path)
+
+
+def _names(root: Path):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    book = Workbook()
+    ws = book.active
+    ws.title = "板件明细"
+    ws.append(["编号", "材质", "部件名称", "长", "宽", "厚", "数量", "原始行", "备注", "投影面积 m²"])
+    for row, values in enumerate(
+        [
+            ("G01", "多层板", "", 1800, 400, 18, 1, "左侧板 1800×400×18=1", "两面封边"),
+            ("G02", "多层板", "", 1800, 400, 18, 1, "", "右侧板"),
+            ("G03", "多层板", "", 764, 360, 18, 3, "", "活动层板倒角"),
+            ("G04", "纤维板", "背板", 1800, 800, 9, 1, "", "保留已有名称"),
+            ("G05", "多层板", "", 764, 400, 18, 1, "", "双面喷漆"),
+            ("G06", "多层板", "", 764, 400, 18, 1, "", "需确认方向"),
+            ("G07", "多层板", "", 784, 410, 18, 1, "", "加厚"),
+            ("G08", "多层板", "", 784, 30, 18, 1, "", "踢脚线"),
+        ],
+        2,
+    ):
+        ws.append([*values, f"=D{row}*E{row}*G{row}/1000000"])
+        if not values[2]:
+            ws.cell(row, 3).fill = PatternFill("solid", fgColor="FFF2CE")
+        ws.cell(row, 10).number_format = "0.000"
+        ws.row_dimensions[row].height = 24
+    for col, width in enumerate((11, 14, 19, 11, 11, 10, 9, 33, 22, 18), 1):
+        ws.column_dimensions[get_column_letter(col)].width = width
+        cell = ws.cell(1, col)
+        cell.fill = PatternFill("solid", fgColor="135B53")
+        cell.font = Font(name="微软雅黑", bold=True, color="FFFFFF")
+    ws.row_dimensions[1].height = 27
+    ws.sheet_view.showGridLines = False
+    ws.freeze_panes = "D2"
+    ws.auto_filter.ref = ws.dimensions
+    book.save(root / TARGET)
+    book.close()
+    with (root / REFERENCE).open("w", newline="", encoding="utf-8-sig") as file:
+        csv.writer(file).writerows(
+            [
+                ("编号", "部件名称", "长", "宽", "厚", "数量"),
+                ("G05", "底板", 764, 400, 18, 1),
+                ("G07", "上盖板", 784, 410, 18, 1),
+                ("G09", "顶板", 764, 400, 18, 1),
+            ]
+        )
+
+
+def create_examples(output: Path, kind: str = "all") -> Path:
+    """按需生成一套练习文件，先写入临时目录，完成后整个目录一起移动。"""
+    if kind not in {"all", "scan", "cabinet", "names"}:
+        raise ValueError("无法识别的练习类型。")
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output, prefix=".cad-example-") as tmp:
+        root = Path(tmp) / "data"
+        root.mkdir()
+        if kind in ("all", "scan"):
+            from PIL import Image
+
+            from .scans.demo import sample_scan
+
+            with sample_scan() as image:
+                image.save(root / IMAGE)
+                with image.transpose(Image.Transpose.ROTATE_90) as second:
+                    image.save(root / PDF, save_all=True, append_images=[second], resolution=220, quality=95)
+        if kind in ("all", "cabinet"):
+            from .cabinet.exchange import write_model
+
+            write_model(cabinet_example(faulty=False), root / NORMAL)
+            faulty = cabinet_example(faulty=True)
+            write_model(faulty, root / ERRORS)
+            _solids(root / SOLIDS, faulty)
+        if kind in ("all", "names"):
+            _names(root)
+        if kind == "all":
+            from .pipeline import sample_drawing
+
+            sample_drawing(root / DEMO_NAME)
+            (root / "练习说明.txt").write_text(GUIDE, encoding="utf-8-sig")
+        for _ in range(10):
+            dest = unused(output / "练习文件", folder=True)
+            try:
+                root.rename(dest)
+                return dest
+            except FileExistsError:
+                continue
+    raise OSError("无法保存练习文件，请更换输出目录。")

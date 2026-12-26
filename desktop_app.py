@@ -53,7 +53,7 @@ def help_dialog(owner):
     browser.setOpenExternalLinks(True)
     browser.setHtml("""
         <h3>第一次使用</h3>
-        <p>点击「试用样例」再点「检查并导出」，即可生成一张演示 DXF 和对应工作簿。正式使用时移除样例，再添加自己的文件。</p>
+        <p>点击「试用 DXF」再点「检查并导出」，即可生成样例图和对应工作簿。「更多样例」可试用扫描件、三维检查和智能补名，或打开全部练习文件。正式使用时移除样例再添加自己的文件。</p>
         <p>支持 DXF、下料 CSV 或 XLSX、PDF 和扫描图片。DWG、DWF 和 DWFx 请从原始 CAD 源图另存为 DXF。转曲文字可以先输出为高清 PDF，再使用离线 OCR。</p>
 <p>Excel 默认识别明细表。多张明细可在「导出设置」填写工作表名。重新导入软件生成的报价表时，按行号配对台账，公式、运费和折扣需重新核对。</p>
         <p>扫描件只生成待核明细。在核查结果中点击「对照原图」，可修正名称、尺寸和数量并保存复核版。原图和初次导出的文件保持不变。</p>
@@ -74,10 +74,10 @@ def help_dialog(owner):
         <h3>在已有表格中补名称</h3>
         <p>切换到「智能补名」，选择待补 CSV 或 XLSX。可另选一份 DXF 或已命名表格作为参考，或用上次导出作参考。分析后勾选要采纳的行，也能双击名称手改。另存副本时只写入原本缺名的单元格。</p>
         <p>AI 辅助是可选功能。兼容 Chat Completions 接口，点击发送前可预览数据。程序只发出匿名行号、尺寸、数量和词表内的关键词。密钥仅在当前打开期间使用，AI 建议需要逐条采纳。</p>
-        <h3>开源与许可</h3>
-        <p><b>本机 API</b></p>
+        <h3>本机 API</h3>
 <p>在「导出设置」最下方启动开发者接口。只接受本机程序持令牌访问。接口不会自动访问模型，退出时服务关闭。操作示例见软件包内 API 指南。</p>
-<p>原作者 light675 · <a href="https://github.com/light675/AutoCAD-Export-XLSX">项目主页</a> · Apache License 2.0。
+        <h3>开源与许可</h3>
+        <p>原作者 light675 · <a href="https://github.com/light675/AutoCAD-Export-XLSX">项目主页</a> · Apache License 2.0。
         分发二次开发版本时须保留适用的原作者署名，详见 LICENSE 和 NOTICE。</p>
         <p>界面动态使用 Qt、PySide6 和 Shiboken（LGPL v3）。允许替换兼容版本并为调试修改而进行逆向工程。
         发行包附带第三方许可及相应源代码获取方式。</p>
@@ -173,8 +173,8 @@ class Window(QMainWindow):
         work = QWidget()
         work.setObjectName("page")
         whole = layout(work, vertical=True, gap=0)
-        self.scroll, body = scroll_panel()
-        whole.addWidget(self.scroll, 1)
+        self.work_scroll, body = scroll_panel()
+        whole.addWidget(self.work_scroll, 1)
         heading = layout(gap=4)
         heading.addWidget(label("导出工作台", "heading"))
         heading.addStretch()
@@ -233,6 +233,7 @@ class Window(QMainWindow):
         bar.addWidget(self.cancel_button)
         self.run_button = button("检查并导出", self.start, "run", "run")
         bar.addWidget(self.run_button)
+        self.sources.gallery.clicked.connect(self.show_examples)
         self.sources.changed.connect(self.sources_changed)
         self.sources_changed()
         self.show_page(0)
@@ -266,6 +267,11 @@ class Window(QMainWindow):
         if index == 0:
             self.active_settings.setText(self.settings.summary())
             QTimer.singleShot(0, self.update_folder)
+
+    def show_examples(self):
+        from drawing.ui.examples import launch
+
+        launch(self)
 
     def open_cabinet(self, result):
         if result is not None:
@@ -371,7 +377,7 @@ class Window(QMainWindow):
                 QMessageBox.warning(self, "无法记住公司资料", f"仍可本次使用。{exc}")
         self.finished = []
         self.set_busy(True)
-        self.scroll.verticalScrollBar().setValue(0)
+        self.work_scroll.verticalScrollBar().setValue(0)
         for i in range(len(self.sources.files)):
             self.sources.status(i, "排队中")
         self.results.project = project
@@ -545,6 +551,10 @@ def main(argv=None):
 
         return serve(args[1:])
     app = make_app()
+    if args[:1] == ["--feature-test"]:
+        from drawing.diagnostics import run
+
+        return run(app, Window, args[1]) if len(args) == 2 else 2
     if args[:1] == ["--self-test"]:
         return self_test(app, args[1:])
     window = Window()

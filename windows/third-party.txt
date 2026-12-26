@@ -13,7 +13,7 @@ engineer the application for debugging modifications to the libraries. See LGPL-
 GPL-3.0.txt. Third-party components retain their own licenses and come without warranty.
 
 对应版本源代码 / Corresponding library source
-https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v1.0.0/Qt-sources-6.10.1.zip
+https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.0/Qt-sources-6.10.1.zip
 
 以上源码压缩包独立提供，无需下载即可运行程序。文件包含 Qt Base、SVG、Image Formats、
 Translations、Qt for Python（含 Shiboken）的官方原版源码。各归档的官方地址和 SHA-256
@@ -27,3 +27,18 @@ Python、PyInstaller、ezdxf、NumPy、Pillow、openpyxl 等组件的版本和�
 Windows 运行库由有关上游发行包提供，适用相应的 Microsoft 许可条款。
 This distribution also includes the Python runtime, PyInstaller bootloader and the Python
 packages listed in this directory. See their respective notices, licenses and exceptions.
+
+离线文字识别与 PDF / Offline OCR and PDF
+模型来自 RapidOCR 3.10.1 发行包，采用 PaddleOCR 的 PP-OCRv6 small 文字检测、
+文字识别模型及 ch_ppocr_mobile_v2.0 方向分类器。模型未修改。
+原作者、转换者、各模型对应的声明和 Apache License 2.0 文本见 PP-OCR-RapidOCR-3.10.1。
+https://github.com/RapidAI/RapidOCR
+https://github.com/PaddlePaddle/PaddleOCR
+
+The unmodified ONNX models were obtained from the RapidOCR 3.10.1 wheel.
+See MODEL_LICENSES.md and LICENSE in PP-OCR-RapidOCR-3.10.1 for model credits and terms.
+ONNX Runtime, OpenCV, pypdfium2 and bundled PDFium licenses and notices are included
+in their respective directories. The optional OpenCV FFmpeg video plugin is not shipped.
+https://github.com/microsoft/onnxruntime
+https://github.com/opencv/opencv-python
+https://github.com/pypdfium2-team/pypdfium2

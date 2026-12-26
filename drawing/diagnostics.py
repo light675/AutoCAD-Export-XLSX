@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
+"""用自生成文件检验便携程序的依赖、读写及界面。仅在明确指定 --feature-test 时执行。"""
+
+from __future__ import annotations
+
+import json
+import traceback
+from pathlib import Path
+
+from desktop_models import Project
+
+from . import examples
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def scan_test(samples, root):
+    from .pipeline import export_to_stage
+    from .scans.review import Review
+
+    stage = root / "ocr"
+    stage.mkdir()
+    result = export_to_stage(samples / examples.PDF, stage, Project())
+    review = Review.open(stage)
+    n = result.counts["total"]
+    require(len(review.pages) == 2 and all(review.image(i).is_file() for i in (1, 2)), "扫描页不完整")
+    require(n == 10 and n == result.counts["pending"] == len(review.items), "扫描行数或待核状态异常")
+    rows = [{**row, "处理": "待核"} for row in review.items]
+    rows[0].update({"处理": "计入", "部件编号": "G01", "部件名称": "左侧板"})
+    corrected = review.export(root / "对照复核.xlsx", rows, Project(), examples.PDF)
+    require(corrected.is_file(), "复核版工作簿未生成")
+    return {"ocr_pages": len(review.pages), "ocr_pending": n, "ocr_items": result.counts["ocr_cells"]}
+
+
+def names_test(samples, root, window):
+    from openpyxl import load_workbook
+
+    from .naming.save import write_names
+    from .naming.suggest import plan_names
+
+    plan = plan_names(samples / examples.TARGET, samples / examples.REFERENCE)
+    window.show_page(4)
+    page = window.naming
+    page.loaded(plan)
+    page.confirm.click()
+    changes = page.model.changes()
+    require(changes.get("S1R2") == "左侧板" and "S1R7" not in changes, "补名证据处理异常")
+    target = write_names(plan.source, changes, root / "核对名称.xlsx")
+    book = load_workbook(target, read_only=True)
+    try:
+        ws = book.active
+        require(ws["C2"].value == "左侧板" and not ws["C7"].value, "未采用的单元格发生变化")
+        require(ws["J2"].value == "=D2*E2*G2/1000000", "原有公式发生变化")
+    finally:
+        book.close()
+    return {"names": len(changes), "ambiguous": len(plan.alternatives)}
+
+
+def cabinet_test(samples, root, window):
+    from .cabinet.checks import check_assembly
+    from .cabinet.exchange import read_model
+    from .cabinet.report import export_workbook
+
+    normal = check_assembly(read_model(samples / examples.NORMAL))
+    require(not normal.findings and len(normal.assembly.panels) == 16, "坐标样例读取异常")
+    window.show_page(3)
+    window.cabinet.imported(read_model(samples / examples.ERRORS))
+    report = window.cabinet.report
+    rules = {issue.rule for issue in report.findings}
+    require({"板件干涉", "开门干涉", "疑似悬空"} <= rules, "几何检查未识别预设的问题")
+    model = read_model(samples / examples.SOLIDS)
+    require(len(model.panels) == 16, "三维 DXF 解析异常")
+    book = export_workbook(report, root / "柜体检查.xlsx")
+    require(len(read_model(book).panels) == 16, "未能从检查报告还原板件")
+    return {"solids": len(model.panels), "alerts": len(report.findings)}
+
+
+def run(app, owner, folder):
+    from PySide6.QtCore import Qt
+
+    from .api.spec import specification
+
+    root = Path(folder).absolute()
+    try:
+        root.mkdir(parents=True, exist_ok=False)
+    except OSError:
+        return 2
+    window = None
+    try:
+        window = owner(root / "输出", root / "company.json", load_company=False)
+        window.setAttribute(Qt.WA_DontShowOnScreen)
+        window.show()
+        samples = examples.create_examples(root)
+        report = scan_test(samples, root)
+        report.update(names_test(samples, root, window))
+        app.processEvents()
+        report.update(cabinet_test(samples, root, window))
+        app.processEvents()
+        report["routes"] = len(specification()["paths"])
+        (root / "features.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        return 0
+    except Exception:
+        (root / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        return 1
+    finally:
+        if window:
+            window.close()

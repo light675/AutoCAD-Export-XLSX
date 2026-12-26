@@ -18,6 +18,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from desktop_models import APP_TITLE, VERSION
+from drawing.scans import assets
 
 ROOT = Path(__file__).resolve().parent
 RESOURCES = ROOT / "windows"
@@ -35,7 +36,10 @@ LICENSE_PACKAGES = (
     "packaging",
     "pyinstaller",
     "pyinstaller-hooks-contrib",
+    "lxml",
+    "defusedxml",
 )
+SCAN_PACKAGES = ("onnxruntime", "opencv-python-headless", "pypdfium2", "flatbuffers", "protobuf")
 
 
 def sha256(path):
@@ -43,19 +47,31 @@ def sha256(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def collect_licenses(folder):
+def collect_licenses(folder, *, include_scans=False):
     folder.mkdir()
     for name in ("LGPL-3.0.txt", "GPL-3.0.txt", "qt-sources.sha256"):
         shutil.copyfile(RESOURCES / name, folder / name)
     copy_text(RESOURCES / "third-party.txt", folder / "第三方声明.txt")
     shutil.copyfile(Path(sys.base_prefix) / "LICENSE.txt", folder / f"Python-{platform.python_version()}.txt")
-    for name in LICENSE_PACKAGES:
+    packages = LICENSE_PACKAGES
+    if include_scans:
+        packages += SCAN_PACKAGES
+        models = folder / f"PP-OCR-RapidOCR-{assets.EDITION}"
+        models.mkdir()
+        for filename, digest in assets.LICENSES.items():
+            source = assets.model_dir() / filename
+            if sha256(source) != digest:
+                raise ValueError(f"{filename} 不匹配。请重新运行 prepare_ocr.py。")
+            shutil.copyfile(source, models / filename)
+    for name in packages:
         dist = metadata.distribution(name)
         dest = folder / f"{name}-{dist.version}"
         for f in dist.files or ():
-            if not f.parts[0].endswith(".dist-info"):
-                continue
-            if not any(k in f.name.lower() for k in ("license", "licence", "copying", "notice")):
+            # PDFium 的依赖许可包含 .md 等文件。ONNX Runtime 把声明放在包内。
+            if f.parts[0].endswith(".dist-info"):
+                if not any(k in str(f).lower() for k in ("license", "licence", "copying", "notice")):
+                    continue
+            elif str(f) not in {"onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"}:
                 continue
             target = dest.joinpath(*f.parts[1:])
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -123,7 +139,11 @@ VSVersionInfo(
 
 def clean_environment():
     # 只允许当前解释器和 Windows 的基础路径。避免把 PATH 中其他软件的 Qt / ICU DLL 打入发行包。
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "QT_", "QML", "CONDA"))}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.upper().startswith(("PYTHON", "QT_", "QML", "CONDA", "CAD_EXPORT_"))
+    }
     windows = os.environ["SystemRoot"]
     env["PATH"] = os.pathsep.join((windows, str(Path(windows) / "System32")))
     return env
@@ -168,10 +188,17 @@ def freeze(output):
         "IPython",
         "tkinter",
         "pytest",
-        "lxml",
         "torch",
     ):
         command.extend(("--exclude-module", name))
+    for filename, digest in assets.CHECKSUMS.items():
+        source = assets.model_dir().resolve() / filename
+        if not source.is_file() or sha256(source) != digest:
+            raise ValueError(f"模型 {filename} 缺失或不匹配。请先运行 prepare_ocr.py。")
+        command.extend(("--add-data", f"{source}:ocr_models"))
+    for lib in ("onnxruntime", "pypdfium2_raw"):
+        command.extend(("--collect-binaries", lib))
+    command.extend(("--collect-data", "pypdfium2_raw"))
     env = clean_environment()
     env["PATH"] = os.pathsep.join((str(Path(sys.executable).parent), sys.base_prefix, env["PATH"]))
     env["PYTHONUTF8"] = "1"
@@ -180,7 +207,14 @@ def freeze(output):
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(ROOT / name, app / name)
     copy_text(RESOURCES / "guide.txt", app / "使用说明.txt")
-    collect_licenses(app / "第三方许可")
+    collect_licenses(app / "第三方许可", include_scans=True)
+    internal = app / "_internal"
+    # OpenCV 的视频插件与图片处理无关，避免附带视频编解码器。
+    for dll in internal.rglob("opencv_videoio_ffmpeg*.dll"):
+        dll.unlink()
+    for filename, digest in assets.CHECKSUMS.items():
+        if sha256(internal / "ocr_models" / filename) != digest:
+            raise RuntimeError(f"包内模型 {filename} 校验失败。")
     return app
 
 
@@ -199,6 +233,14 @@ def package(app, output):
                 ".csv",
                 ".pdf",
                 ".bak",
+                ".xlsm",
+                ".tif",
+                ".tiff",
+                ".key",
+                ".token",
+                ".pem",
+                ".env",
+                ".gguf",
             } or (path.name.lower() in {"company.json", "quote_config.json"}):
                 raise ValueError(f"发行包不应包含数据文件 {path}")
             zip_file.write(path, path.relative_to(app.parent))
@@ -214,7 +256,11 @@ def main():
     p.add_argument("--output", required=True, type=Path, help="新目录，不会覆盖已有构建")
     p.add_argument("--qt-sources", type=Path, help="按 windows/qt-sources.sha256 下载的官方归档目录")
     options = p.parse_args()
-    if sys.platform != "win32" or platform.machine().lower() not in ("amd64", "x86_64") or sys.maxsize < 2**32:
+    if (
+        sys.platform != "win32"
+        or platform.machine().lower() not in ("amd64", "x86_64")
+        or sys.maxsize < 2**32
+    ):
         p.error("请在 Windows x64 上运行")
     for package_name in ("PySide6-Essentials", "shiboken6"):
         if metadata.version(package_name) != QT_VERSION:
@@ -228,13 +274,20 @@ def main():
     # 使用独立进程和临时目录，验证 GUI、Qt 插件、多进程、DXF、Logo 和 XLSX。
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="自检 ", dir=output) as tmp:
-        subprocess.run(
-            [str(app / f"{APP_TITLE}.exe"), "--self-test", str(Path(tmp) / "核验")],
-            check=True,
-            env=env,
-            cwd=tmp,
-            timeout=100,
-        )
+        for flag, name in (("--self-test", "核验"), ("--feature-test", "功能核验")):
+            target = Path(tmp) / name
+            result = subprocess.run(
+                [str(app / f"{APP_TITLE}.exe"), flag, str(target)],
+                env=env,
+                cwd=tmp,
+                timeout=180,
+            )
+            if result.returncode:
+                error = target / "error.txt"
+                details = error.read_text(encoding="utf-8") if error.is_file() else ""
+                raise RuntimeError(f"{flag} 未通过，退出码 {result.returncode}。{details}")
+            if flag == "--feature-test":
+                print((target / "features.json").read_text(encoding="utf-8"))
     artifacts.append(package(app, output))
     sums = "".join(f"{sha256(path)}  {path.name}\n" for path in artifacts)
     (output / "SHA256SUMS.txt").write_text(sums, encoding="utf-8", newline="\n")

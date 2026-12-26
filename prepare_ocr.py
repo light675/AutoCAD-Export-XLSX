@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
-from drawing.scans.assets import CHECKSUMS, EDITION, WHEEL, WHEEL_SHA256, model_dir
+from drawing.scans.assets import CHECKSUMS, EDITION, LICENSES, WHEEL, WHEEL_SHA256, model_dir
 
 
 def extract(wheel: Path, dest: Path) -> None:
@@ -24,8 +24,10 @@ def extract(wheel: Path, dest: Path) -> None:
         for name, digest in CHECKSUMS.items():
             if hashlib.sha256(files[name]).hexdigest() != digest:
                 raise ValueError(f"模型 {name} 校验失败")
-        for filename in ("LICENSE", "MODEL_LICENSES.md"):
+        for filename, digest in LICENSES.items():
             files[filename] = archive.read(f"rapidocr-{EDITION}.dist-info/licenses/{filename}")
+            if hashlib.sha256(files[filename]).hexdigest() != digest:
+                raise ValueError(f"授权文件 {filename} 校验失败")
     dest.mkdir(parents=True, exist_ok=True)
     for filename, data in files.items():
         (dest / filename).write_bytes(data)
