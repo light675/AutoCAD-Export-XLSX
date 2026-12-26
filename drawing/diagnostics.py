@@ -244,12 +244,16 @@ def millwork_test(samples, root, window, app):
     from .millwork.paired_solids import compare_solids
     from .millwork.plan import plan_house
     from .millwork.results import read_checks
+    from .millwork.stock import StockOptions, simulate
+    from .millwork.stock_books import write_book
+    from .millwork.stock_pdf import preview_layout
     from .millwork.workflow import SAMPLE_DXF, SAMPLE_PDF, make_sample
     from .ui.check_book import CheckDialog
     from .ui.interview import Interview
     from .ui.mcp_setup import Connection
     from .ui.paired_solids import SolidDialog
     from .ui.sample_view import SampleDialog
+    from .ui.stock_dialog import StockDialog
     from .ui.wood_questions import QuestionsDialog
     from .ui.wood_quote import EstimateDialog
 
@@ -312,8 +316,22 @@ def millwork_test(samples, root, window, app):
     dialog = EstimateDialog(page)
     require(set(dialog.inputs) == {"护墙板", "门套", "柜体"}, "全屋报价单位缺失")
     dialog.close()
+    # 在内部虚构需求上测试计算与输出。只在临时目录验证，界面仍停在试画阶段。
+    demo_stock = StockDialog(page)
+    require(not demo_stock.export.isEnabled(), "未试排时不应允许输出")
+    demo_stock.close()
+    trial = simulate(page.plan, StockOptions(3.2, 5, True, True))
+    require(trial.placed == 56 and len(trial.held) == 1 and len(trial.sheets) <= 15, "试算明细或原板张数异常")
+    write_book(trial, root / "试排检查.xlsx")
+    require(preview_layout(trial).startswith(b"%PDF"), "试排图生成失败")
     page.product = None
-    return {"proof_panels": job.count, "brief_fields": len(notes.facts), "full_delivery_approved": False}
+    return {
+        "stock_sheets": len(trial.sheets),
+        "stock_pending": len(trial.held),
+        "proof_panels": job.count,
+        "brief_fields": len(notes.facts),
+        "full_delivery_approved": False,
+    }
 
 
 def correction_test(samples, root, window):

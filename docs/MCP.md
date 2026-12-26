@@ -53,7 +53,7 @@
 
 ## 工具清单
 
-全部授权时有 22 个工具。请以当前连接的工具列表为准。请求 JSON 不超过 2 MiB，单次回应不超过 256 KiB。结果过长时降低 `limit`。分页从 `offset=0` 开始，使用返回值中的总数、`more` 和截断标志检查覆盖范围。
+全部授权时有 23 个工具。请以当前连接的工具列表为准。请求 JSON 不超过 2 MiB，单次回应不超过 256 KiB。结果过长时降低 `limit`。分页从 `offset=0` 开始，使用返回值中的总数、`more` 和截断标志检查覆盖范围。
 
 ### 现有图纸、表格和模型
 
@@ -74,6 +74,8 @@
 5. 只有使用者本人明确同意并提供信息后才调用 `approve_and_draw`。字段为试画号 `sample`、`brief_id`、实际确认人 `reviewer`、`user_code` 字符串和布尔值 `confirmed=true`。需求或试画改变时必须重新试画。
 6. `measure_dwg` 使用成品 `job` 或同时提供 `dxf` 和 `dwg` 两个文件名。逐页读全板号。`inspect_piece` 按 `code` 取角点、厚度、三维中心、尺寸和铰链。`compare_views` 查图面变化，设 `differences_only=false` 可带出相符的尺寸标注。工具只对符合本程序 AX 图层及板号约定的成品做这组专门核验。
 7. `submit_dwg_review` 提交同一作业或文件对、`audit_id`、实际模型标识 `model` 和逐板号 `notes`。每项仅含 `code`、`conclusion` 和 `reason`。结论选“一致”“差异”或“需复核”，理由 1 至 260 字。每个板号恰好一次。权限不足、数量来源不清或证据互相矛盾时，请说明未核项目。实测与模型意见分列，图面问题请另行汇报。
+
+8. 如需材料试算，先请使用者核对锯缝、修边、可否转向与门套用料。用 `plan_stock` 传入已确认整套的 `job`、本次 `submit_dwg_review` 返回的 `review_job`（取 `folder` 值）、锯缝 `kerf`、每边修边量 `trim`（单位 mm），以及布尔值 `rotate_unknown` 和 `casing_boards`。需要全部三项权限。程序核对复核版本和成品，另存试排图与试算表。张数只涵盖排入部分，`pending_codes` 最多列出 100 个待核板号，完整清单见工作簿。
 
 ### 板号多时分批续接
 

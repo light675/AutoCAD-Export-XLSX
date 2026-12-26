@@ -16,7 +16,7 @@ from drawing.millwork.workflow import BRIEF, DRAWING_DWG, DRAWING_DXF, RECEIPT, 
 FOLDER = "图纸出表成果"
 BRIEFS = {".docx", ".json"}
 JOB = re.compile(
-    r"(需求草稿|局部试画|全屋出图|分批复核|成品复核|解析导出|名称补充|版本对照|结构检查)_[0-9]{8}_[0-9]{6}_[0-9a-f]{8}"
+    r"(需求草稿|局部试画|全屋出图|分批复核|成品复核|解析导出|名称补充|版本对照|结构检查|原板试排)_[0-9]{8}_[0-9]{6}_[0-9a-f]{8}"
 )
 INPUT_LIMIT = 512 * 1024 * 1024
 
@@ -150,6 +150,9 @@ class Workspace:
 
     def checkpoint(self, name):
         return _ordinary(self.job(name, {"分批复核"}) / "复核进度.json")
+
+    def feedback(self, name):
+        return _ordinary(self.job(name, {"成品复核"}) / "AI复核意见.json")
 
     def sample(self, name):
         folder = self.job(name, {"局部试画"})

@@ -58,6 +58,6 @@ foreach ($entry in Get-Content -LiteralPath .\windows\qt-sources.sha256) {
 & $python build_windows.py --output .\dist\release --qt-sources $sourceDir.FullName
 ```
 
-发布前核对 `desktop_models.VERSION`、[第三方声明](third-party.txt)、下载链接和运行库版本。发行附件包括 Windows ZIP、对应的 Qt 源码 ZIP 和校验文件。用空目录解压待发布 ZIP，检查示例、含中文路径的 DXF 与 CSV、多人客户提示和中断恢复。仅发布本次构建产物，勿将运行后的目录重新压缩。
+发布前核对 `desktop_models.VERSION`、[第三方声明](third-party.txt)、下载链接和运行库版本。发行附件包括 Windows ZIP、空白 Word 需求书、对应的 Qt 源码 ZIP 和校验文件。需求书与程序目录内的版本逐字节一致。用空目录解压待发布 ZIP，检查示例、含中文路径的 DXF 与 CSV、多人客户提示和中断恢复。仅发布本次构建产物，勿将运行后的目录重新压缩。
 
 项目本身采用 Apache License 2.0。分发修改版时请保留适用的原作者署名和许可，并注明修改。Qt、PySide6 和 Shiboken 使用原版共享库，完整的 [LGPL v3](LGPL-3.0.txt)、[GPL v3](GPL-3.0.txt) 与第三方声明随程序提供。

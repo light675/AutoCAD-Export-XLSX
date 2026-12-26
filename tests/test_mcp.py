@@ -112,6 +112,7 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual("query_entities" in names, details)
                     self.assertNotIn("submit_dwg_review", names)
                     self.assertNotIn("approve_and_draw", names)
+                    self.assertNotIn("plan_stock", names)
 
     async def test_default_read_only(self):
         async with self.client() as c:

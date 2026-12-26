@@ -293,6 +293,7 @@ async def verify_stdio(app, root, env):
         if not {"check_brief", "parse_document"} <= available or available & {
             "apply_names",
             "approve_and_draw",
+            "plan_stock",
             "write_brief",
         }:
             raise RuntimeError("MCP 默认权限或工具注册异常。")
@@ -343,6 +344,13 @@ def main():
             if flag == "--feature-test":
                 print((target / "features.json").read_text(encoding="utf-8"))
     artifacts.append(package(app, output))
+    from drawing.millwork.form import WORD_TEMPLATE
+
+    blank = output / "Millwork-Brief-zh-CN.docx"
+    shutil.copyfile(app / WORD_TEMPLATE, blank)
+    if sha256(blank) != sha256(app / WORD_TEMPLATE):
+        raise ValueError("空白 Word 需求书与便携包内版本不一致。")
+    artifacts.append(blank)
     sums = "".join(f"{sha256(path)}  {path.name}\n" for path in artifacts)
     (output / "SHA256SUMS.txt").write_text(sums, encoding="utf-8", newline="\n")
     print(sums)

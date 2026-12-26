@@ -109,6 +109,7 @@ print(len(assembly.panels), len(review.findings))
 - **核验表回看**。用 `book = read_checks(path)` 只读打开本版 03 核验表。使用 `book.sections["逐项核对"].select(pending=True)` 过滤待核项，或用 `compare_solids(book)` 按板号、位置配对表内的装配实体。这是工作簿留存的数值。如需反映后续改动，请重新实测图纸。
 - **出图**。`brief_template()` 和 `field_guide()` 返回需求结构。`local_notes(text)` 离线提取，或在使用者同意后用 `request_notes(config, text, consent=True)`。逐项确认后生成 `draft`，`propose_changes` 对比新旧字段。`load_form`、`save_form` 读取或保存需求书。用 `plan = plan_house(payload)` 检查，`brief_questions(plan.brief, payload)` 将缺项整理成可核对的答复清单。`make_sample(payload, folder, owner, with_dwg=False)` 试画。人工审阅后，`deliver` 需要原需求、输出位置、原试画目录和实际的 `code`、`reviewer`、`confirmed`。
 - **复核**。`inspect_pair(dxf, dwg)` 读取成品，`request_review` 可调用既有模型服务，`review_pair` 另存结果，`reopen_delivery` 继续复核已有成果。成品及证据变化时旧意见失效。
+- **原板试排**。把实际参数传给 `options = api.StockOptions(kerf=3.2, trim=5, rotate_unknown=False, casing_boards=False)`。示例采用 3.2 mm 锯缝、每边 5 mm 修边、未指定纹理锁向和门套另核。使用已确认的整套出图目录调用 `trial = api.preview_stock(folder, options)`，可带 `feedback=(audit, review)`。查看 `trial.layout.overview()`、`trial.layout.held` 和 `trial.pdf`，核对后调用 `trial.save(output)` 在新目录保存 PDF 与 Excel。
 - **成品转报价**。`estimate = api.quote_delivery(folder, output, rates={"柜体": ("件", 42), "门套": ("米", 29.25)})` 从出图目录读取本版资料，返回内部工作簿 `estimate.path` 与项目 `estimate.project`。只传本项目含有的类别，未填单价留空。可用 `brief_id` 限定需求版次、`feedback=(audit, review)` 带入通过 `drawing.millwork.evidence.checked_feedback` 校验的意见。
 - **客户报价**。`preview_offer`、`export_offer` 要求使用相同的工作簿、抬头和标志。请以当前预览的 `offer_id` 为准。
 

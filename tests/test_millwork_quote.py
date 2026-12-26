@@ -71,6 +71,38 @@ class MillworkQuoteTests(unittest.TestCase):
         ]
         return validate_review(self.audit, audit_id(self.audit), "测试", notes)
 
+    def test_stock_previews_are_versioned_and_preserve_review_holds(self):
+        import pypdfium2 as pdfium
+        from openpyxl import load_workbook
+
+        from drawing.api import StockOptions, preview_stock
+        from drawing.millwork.stock_job import BOOK, PDF
+
+        opt = StockOptions(3.2, 5, True, True)
+        preview = preview_stock(self.input, opt, feedback=(self.audit, self.feedback()))
+        self.assertEqual(preview.layout.placed, 54)
+        self.assertCountEqual([h.blank.item.code for h in preview.layout.held], ["G0001", "G0001", "G0009"])
+        path = preview.save(self.output)
+        self.assertEqual((path / PDF).read_bytes(), preview.pdf)
+        wb = load_workbook(path / BOOK)
+        try:
+            self.assertEqual(wb["暂未排入"].max_row, 7)
+            self.assertEqual(wb["板件位置"].max_row, 58)
+            self.assertIn("AI 建议复核", wb["暂未排入"]["I5"].value)
+            self.assertEqual(wb["原板索引"]["A5"].hyperlink.location, "'板件位置'!B5")
+            with pdfium.PdfDocument(preview.pdf) as doc:
+                self.assertEqual(len(doc), len(preview.layout.sheets) + 2)
+                self.assertEqual(wb["原板索引"]["H5"].value, 3)
+        finally:
+            wb.close()
+        self.record["summary"]["图面差异"] = 1
+        self.save()
+        with self.assertRaisesRegex(ValueError, "试排"):
+            preview_stock(self.input, opt)
+        with self.assertRaisesRegex(ValueError, "变化"):
+            preview.save(self.output)
+        self.assertEqual(len(list(self.output.iterdir())), 1)
+
     def test_prices_and_carry_over(self):
         before = {p.name: _stamp(p) for p in self.input.iterdir()}
         estimate = quote_delivery(self.input, self.output, rates=RATES, brief_id=self.plan.brief.digest)

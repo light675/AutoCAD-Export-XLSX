@@ -20,6 +20,7 @@ from drawing.millwork.paired_solids import compare_solids
 from drawing.millwork.plan import plan_house
 from drawing.millwork.questions import questions as brief_questions
 from drawing.millwork.results import read_checks
+from drawing.millwork.stock import StockOptions
 from drawing.naming.offline import LocalModel
 from drawing.naming.offline import infer as local_suggestions
 from drawing.naming.provider import Config as ModelConfig
@@ -81,6 +82,8 @@ __all__ = [
     "review_pair",
     "reopen_delivery",
     "quote_delivery",
+    "StockOptions",
+    "preview_stock",
     "request_review",
     "inspect_pair",
 ]
@@ -88,6 +91,10 @@ __all__ = [
 
 def __getattr__(name):
     # 只在调用出图时加载 PDF 引擎，基础 DXF 解析不依赖桌面环境与 MCP。
+    if name == "preview_stock":
+        from drawing.millwork.stock_job import preview_stock
+
+        return preview_stock
     if name == "quote_delivery":
         from drawing.millwork.quotation import quote_delivery
 
