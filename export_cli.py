@@ -13,8 +13,8 @@ from pathlib import Path
 def parser_for(mode: str):
     parser = argparse.ArgumentParser(
         description={
-            "all": "将 DXF 导出为 Excel 和 CSV，也可单独传入下料 CSV 或 XLSX。",
-            "csv": "导出 DXF 的下料、加工、图纸和核查 CSV。",
+            "all": "将 DWG 或 DXF 导出为 Excel 和 CSV，也可单独传入下料 CSV 或 XLSX。",
+            "csv": "导出 DWG 或 DXF 的下料、加工、图纸和核查 CSV。",
             "xlsx": "将下料 CSV 或 XLSX 转成可打印的 Excel 报价表。",
         }[mode]
     )
@@ -46,10 +46,10 @@ def choose_files():
         return [
             Path(f)
             for f in filedialog.askopenfilenames(
-                title="选择 DXF 图纸或下料 CSV 或 XLSX（可多选）",
+                title="选择 CAD 图纸或下料 CSV 或 XLSX（可多选）",
                 filetypes=[
-                    ("图纸和下料表", "*.dxf *.csv *.xlsx"),
-                    ("DXF 图纸", "*.dxf"),
+                    ("图纸和下料表", "*.dxf *.dwg *.csv *.xlsx"),
+                    ("CAD 图纸", "*.dxf *.dwg"),
                     ("下料表", "*.csv *.xlsx"),
                 ],
             )
@@ -64,10 +64,10 @@ def choose_files():
 def find_files(folder, mode):
     files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("~$"))
     if mode != "xlsx":
-        drawings = [p for p in files if p.suffix.lower() == ".dxf"]
-        unsupported = sum(p.suffix.lower() in {".dwg", ".dwf", ".dwfx"} for p in files)
+        drawings = [p for p in files if p.suffix.lower() in (".dxf", ".dwg")]
+        unsupported = sum(p.suffix.lower() in {".dwf", ".dwfx"} for p in files)
         if unsupported:
-            print(f"  [提示] {folder} 另有 {unsupported} 个 DWG / DWF / DWFx 文件，需用源图另存为 DXF。")
+            print(f"  [提示] {folder} 另有 {unsupported} 个 DWF / DWFx 文件，需用源图另存为 DXF。")
         if drawings or mode == "csv":
             return drawings
     latest = [p for p in files if p.name.lower().endswith("_1_最新定稿下料表.csv")]
@@ -98,10 +98,10 @@ def export_one(path: Path, args, mode: str):
         from csv_to_quote_xlsx import convert_csv_to_xlsx, quote_name
 
         return convert_csv_to_xlsx(path, unused(out / quote_name(path)))
-    if ext in (".dwg", ".dwf", ".dwfx"):
+    if ext in (".dwf", ".dwfx"):
         raise ValueError(f"暂不直接读取 {ext.upper()}。请用原始 CAD 源图另存为 DXF，修改后缀无效。")
-    if ext != ".dxf" or mode == "xlsx":
-        raise ValueError("此命令需要下料 CSV 或 XLSX" if mode == "xlsx" else "此命令需要 DXF 图纸")
+    if ext not in (".dxf", ".dwg") or mode == "xlsx":
+        raise ValueError("此命令需要下料 CSV 或 XLSX" if mode == "xlsx" else "此命令需要 DWG 或 DXF 图纸")
     from dxf_reader import FRAME_LAYERS, PROCESS_LAYERS
     from export_factory_csv import numbered_reports, process_dxf
 
@@ -141,7 +141,9 @@ def run(mode="all", argv=None):
         try:
             args.files = choose_files()
         except (ImportError, RuntimeError, OSError) as exc:
-            print(f"无法打开文件选择框，请将 DXF、CSV 或 XLSX 拖到一键导出.cmd 上。{exc}", file=sys.stderr)
+            print(
+                f"无法打开文件选择框，请将 DWG、DXF、CSV 或 XLSX 拖到一键导出.cmd 上。{exc}", file=sys.stderr
+            )
             return 1
         if not args.files:
             return 0
@@ -167,7 +169,7 @@ def run(mode="all", argv=None):
         print(
             "没有可处理的文件。请传入下料 CSV 或 XLSX。"
             if mode == "xlsx"
-            else "没有可处理的文件。请传入 .dxf 图纸，DWG 和 DWF 需要先转换。",
+            else "没有可处理的文件。请传入 DWG 或 DXF 图纸。",
             file=sys.stderr,
         )
         return 1

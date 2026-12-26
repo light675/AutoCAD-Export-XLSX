@@ -220,7 +220,7 @@ def from_sheet(sheet: Sheet) -> Assembly | None:
 
 def read_model(path: Path, *, unit="mm") -> Assembly:
     ext = path.suffix.casefold()
-    if ext == ".dxf":
+    if ext in (".dxf", ".dwg"):
         from .dxf import read_model as read_dxf
 
         model = read_dxf(path, unit)

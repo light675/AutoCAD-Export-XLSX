@@ -20,10 +20,15 @@ def serve(argv=None):
     parser = argparse.ArgumentParser(description="图纸出表本机服务，仅监听 127.0.0.1。")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--timeout", type=int, default=300, help="单次请求处理秒数，最大 1800。")
+    parser.add_argument(
+        "--allow-dwg", action="store_true", help="允许可信 DWG 通过安装的本机 CAD 转换器读取。"
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--offline-ai", action="store_true", help="允许在本机 CPU 用已准备的离线包补名。")
     modes.add_argument("--allow-ai", action="store_true", help="允许单独提交已确认的模型建议请求。")
     args = parser.parse_args(argv)
+    if args.allow_dwg:
+        os.environ["CAD_EXPORT_API_DWG"] = "1"
     token = os.getenv("CAD_EXPORT_API_TOKEN")
     if not token:
         if sys.stderr:

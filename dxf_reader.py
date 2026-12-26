@@ -92,6 +92,13 @@ class Drawing:
 
 def read_dxf_safely(path: Path):
     """兼容 UTF-8、GBK（AutoCAD 2004/2006）以及不规范 DXF 文件头的读取。"""
+    if Path(path).suffix.lower() == ".dwg":
+        from drawing.dwg import copy_as_dxf
+
+        with copy_as_dxf(Path(path)) as (temp, engine):
+            document, mode = read_dxf_safely(temp)
+            document.filename = None
+            return document, "DWG / " + engine + " / " + mode
     try:
         return ezdxf.readfile(str(path)), "utf-8/auto"
     except Exception as err1:

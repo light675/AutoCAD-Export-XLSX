@@ -56,7 +56,7 @@ class ComparePage(QWidget):
             heading.addWidget(b)
         self.outer.addLayout(heading)
         self.note = label(
-            "选择或依次拖入旧版和新版，可混合 DXF、CSV、XLSX、PDF 或图片。使用导出设置中的图层和扫描范围。",
+            "选择或依次拖入旧版和新版，可混合 DWG、DXF、CSV、XLSX、PDF 或图片。使用导出设置中的图层和扫描范围。",
             "note",
             wrap=True,
         )
@@ -175,7 +175,7 @@ class ComparePage(QWidget):
         self.reverse.setEnabled(any(path.text() for path in self.inputs))
 
     def choose(self, i):
-        kinds = " ".join("*" + ext for ext in sorted({".csv", ".xlsx", ".dxf", *SCAN_SUFFIXES}))
+        kinds = " ".join("*" + ext for ext in sorted({".csv", ".xlsx", ".dxf", ".dwg", *SCAN_SUFFIXES}))
         path, _ = QFileDialog.getOpenFileName(
             self, "选择" + ("新版" if i else "旧版"), "", f"图纸与明细 ({kinds})"
         )
@@ -200,7 +200,7 @@ class ComparePage(QWidget):
 
     def drop_files(self, paths):
         if not 1 <= len(paths) <= 2 or any(
-            Path(p).suffix.lower() not in {".csv", ".xlsx", ".dxf", *SCAN_SUFFIXES} for p in paths
+            Path(p).suffix.lower() not in {".csv", ".xlsx", ".dxf", ".dwg", *SCAN_SUFFIXES} for p in paths
         ):
             QMessageBox.information(self, "选择文件", "请拖入一至两个可读取的图纸、扫描件或明细表。")
             return

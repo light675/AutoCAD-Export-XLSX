@@ -468,9 +468,9 @@ class CabinetPage(QWidget):
     def load_file(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "打开三维板件或 DXF 实体",
+            "打开三维板件或 CAD 实体",
             "",
-            "三维模型与板件 (*.json *.csv *.xlsx *.dxf);;坐标表 (*.xlsx *.csv);;DXF (*.dxf);;JSON (*.json)",
+            "三维模型与板件 (*.json *.csv *.xlsx *.dxf *.dwg);;坐标表 (*.xlsx *.csv);;CAD (*.dxf *.dwg);;JSON (*.json)",
         )
         if path:
             self.load_path(path)

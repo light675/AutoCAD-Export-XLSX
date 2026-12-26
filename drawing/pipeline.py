@@ -122,7 +122,7 @@ def parse(
         from drawing.scans.pipeline import analyze_scan
 
         tables = analyze_scan(source, project.scan, stage=stage, progress=progress)
-    elif source.suffix.lower() == ".dxf":
+    elif source.suffix.lower() in (".dxf", ".dwg"):
         from dxf_reader import FRAME_LAYERS, PROCESS_LAYERS
 
         log = logging.getLogger("ezdxf")
@@ -144,12 +144,12 @@ def parse(
             add_issue(
                 tables.issues,
                 "低-文件结构",
-                "DXF 对象句柄重复",
+                "CAD 对象句柄重复",
                 f"发现 {len(warnings.duplicates)} 个重复句柄，可能涉及非图形对象。请结合图层、坐标和原文定位。",
                 raw="、".join(sorted(warnings.duplicates)[:80]),
             )
     else:
-        raise ValueError("请选择 DXF、下料表、PDF 或扫描图片。")
+        raise ValueError("请选择 DWG、DXF、下料表、PDF 或扫描图片。")
 
     return Parsed(source, tables, project, table_format, stage)
 

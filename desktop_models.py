@@ -110,19 +110,24 @@ def save_profile(path: Path, project: Project):
 
 
 def source_paths(paths):
-    """文件夹只读当前层 DXF，防止把上一次导出的多种 CSV 一并当成下料表。"""
+    """文件夹只读当前层 CAD 图纸，防止把上一次导出的多种 CSV 一并当成下料表。"""
     good, warnings = [], []
     for raw in paths:
         path = Path(raw)
         try:
             if path.is_dir():
-                items = sorted(p for p in path.iterdir() if p.suffix.lower() == ".dxf" and p.is_file())
+                items = sorted(
+                    p for p in path.iterdir() if p.suffix.lower() in (".dxf", ".dwg") and p.is_file()
+                )
                 if not items:
-                    warnings.append(f"{path.name} 当前层没有 DXF 文件。")
+                    warnings.append(f"{path.name} 当前层没有 DWG 或 DXF 文件。")
                 good.extend(items)
-            elif path.suffix.lower() in (".dwg", ".dwf", ".dwfx"):
+            elif path.suffix.lower() in (".dwf", ".dwfx"):
                 warnings.append(f"{path.name} 需要从 CAD 源图另存为 DXF，修改后缀无效。")
-            elif path.suffix.lower() not in {".dxf", ".csv", ".xlsx", *SCAN_SUFFIXES} or not path.is_file():
+            elif (
+                path.suffix.lower() not in {".dxf", ".dwg", ".csv", ".xlsx", *SCAN_SUFFIXES}
+                or not path.is_file()
+            ):
                 warnings.append(f"跳过无法读取或格式不支持的文件 {path.name}。")
             else:
                 good.append(path)

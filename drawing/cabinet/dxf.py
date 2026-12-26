@@ -220,6 +220,9 @@ def read_model(path: Path, unit="mm", layouts=()) -> Assembly:
     if names - {s.name.casefold() for s in selected}:
         raise ValueError("指定的三维布局不存在。")
     result = Reader(unit).read(selected)
-    if mode == "recover":
+    if mode.startswith("DWG /"):
+        result.origin = result.origin.replace("DXF", "DWG")
+        result.notes.append("只读转换自 DWG，请复核代理图元、块和外部参照。")
+    if mode.endswith("recover"):
         result.notes.append("图纸以恢复模式读取，部分实体可能缺失。")
     return result

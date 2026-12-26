@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import asdict, fields
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from drawing.cabinet.checks import Options, check_assembly
 from drawing.cabinet.layout import Design, build
 from drawing.cabinet.report import export_workbook
 from drawing.cabinet.tryfit import JOINTS
+from drawing.dwg import status as dwg_status
 from drawing.naming.offline import LocalModel
 from drawing.naming.provider import Config, request_prepared, safe_rows
 from drawing.naming.save import write_names
@@ -52,6 +54,7 @@ POST_ROUTES = {
 
 
 def health(model: Config | LocalModel | None = None):
+    dwg = dwg_status() if os.getenv("CAD_EXPORT_API_DWG") == "1" else ""
     return {
         "version": VERSION,
         "api_version": 1,
@@ -59,7 +62,8 @@ def health(model: Config | LocalModel | None = None):
         "ai_enabled": model is not None,
         "ai_mode": "offline" if isinstance(model, LocalModel) else "service" if model else "disabled",
         "ocr_files_present": all((model_dir() / name).is_file() for name in CHECKSUMS),
-        "extensions": sorted(SOURCE),
+        "dwg_reader": dwg or None,
+        "extensions": sorted(SOURCE if dwg else SOURCE - {".dwg"}),
         "routes": sorted(POST_ROUTES),
     }
 
@@ -172,7 +176,7 @@ def _cabinet(data, root):
     check(args, {f.name for f in fields(Options)}, name="options")
     unit = data.get("unit", "mm")
     if unit not in ("mm", "cm", "m", "in") or unit != "mm" and "file" not in data:
-        raise Invalid("三维参数或坐标 JSON 只接受毫米。unit 仅供 DXF 指定几何单位。")
+        raise Invalid("三维参数或坐标 JSON 只接受毫米。unit 仅供 DWG 或 DXF 指定几何单位。")
     project = project_from(data.get("project", {}), root)
     if "trial" in data:
         trial = data["trial"]
@@ -195,7 +199,7 @@ def _cabinet(data, root):
         assembly = exchange.from_payload(data["assembly"])
     else:
         source = save_file(root, data["file"], CABINET)
-        if source.suffix.casefold() != ".dxf" and unit != "mm":
+        if source.suffix.casefold() not in (".dxf", ".dwg") and unit != "mm":
             raise Invalid("坐标表或 JSON 只接受毫米。")
         assembly = exchange.read_model(source, unit=unit)
     report = check_assembly(assembly, Options(**args))

@@ -1145,7 +1145,7 @@ def analyze_dxf(
 ) -> ExportTables:
     print(f"\n正在读取 {dxf_path.name}", flush=True)
     if progress:
-        progress("读取 DXF 文件")
+        progress("只读解析 DWG 临时副本" if dxf_path.suffix.lower() == ".dwg" else "读取 DXF 文件")
     doc, mode = read_dxf_safely(dxf_path)
     print(f"  DXF {doc.dxfversion}，读取模式 {mode}")
     wanted = {n.casefold() for n in layouts or ()}
@@ -1177,7 +1177,16 @@ def analyze_dxf(
     if progress:
         progress("核对三维板件与接触关系")
     attach(tables, Reader(drawing_unit).read(selected))
-    if mode == "recover":
+    if mode.startswith("DWG /"):
+        add_issue(
+            tables.issues,
+            "低-文件结构",
+            "DWG 已只读转换",
+            "使用 "
+            + mode.split(" / ")[1]
+            + " 解析独立副本。外部参照、代理图元及缺失字体可能影响内容，请对照原图。",
+        )
+    if mode.endswith("recover"):
         add_issue(
             tables.issues,
             "中-源图修复",

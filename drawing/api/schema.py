@@ -10,6 +10,7 @@ import binascii
 import hashlib
 import json
 import math
+import os
 import re
 from dataclasses import fields
 from pathlib import Path
@@ -22,8 +23,8 @@ MAX_FILE = 32 * MIB
 MAX_BODY = 48 * MIB
 MAX_RESULT = 64 * MIB
 TABLE = {".csv", ".xlsx"}
-SOURCE = TABLE | {".dxf"} | SCAN_SUFFIXES
-REFERENCES = TABLE | {".dxf"}
+SOURCE = TABLE | {".dxf", ".dwg"} | SCAN_SUFFIXES
+REFERENCES = TABLE | {".dxf", ".dwg"}
 CABINET = REFERENCES | {".json"}
 RESERVED = re.compile(r"^(?:CON|AUX|NUL|PRN|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])(?:\s*\.|$)", re.I)
 
@@ -102,6 +103,8 @@ def save_file(folder: Path, obj, suffixes=SOURCE, *, role="source", max_size=MAX
         or Path(name).suffix.lower() not in suffixes
     ):
         raise Invalid("文件名只允许含扩展名的普通文件名，请勿包含路径或使用不支持的格式。")
+    if Path(name).suffix.lower() == ".dwg" and os.getenv("CAD_EXPORT_API_DWG") != "1":
+        raise Invalid("HTTP 接口未启用 DWG。仅对可信图纸使用 --allow-dwg 或先转为 DXF。")
     raw = obj["data"]
     if not isinstance(raw, str) or len(raw) > 4 * ((max_size + 2) // 3):
         raise Invalid("文件超限，请拆分后上传或使用本地 Python 接口。")

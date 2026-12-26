@@ -43,8 +43,8 @@ def pick_files(owner):
         owner,
         "添加图纸、扫描件或下料表",
         "",
-        "全部支持的文件 (*.dxf *.csv *.xlsx *.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;"
-        "DXF 图纸 (*.dxf);;扫描件 (*.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;下料表 (*.csv *.xlsx)",
+        "全部支持的文件 (*.dxf *.dwg *.csv *.xlsx *.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;"
+        "CAD 图纸 (*.dxf *.dwg);;扫描件 (*.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;下料表 (*.csv *.xlsx)",
     )[0]
 
 
@@ -76,7 +76,7 @@ class Sources(QFrame):
         text = layout(vertical=True, gap=6)
         text.addStretch()
         text.addWidget(label("拖入图纸、扫描件或下料表", "lead"))
-        text.addWidget(label("DXF、PDF、图片、CSV、XLSX，可批量导出", "note", wrap=True))
+        text.addWidget(label("DWG、DXF、PDF、图片、CSV、XLSX，可批量导出", "note", wrap=True))
         text.addStretch()
         drop.addLayout(text, 1)
         drop.addWidget(button("选择文件", self.browse, "primary", "plus"))
@@ -104,7 +104,7 @@ class Sources(QFrame):
         self.add_paths(pick_files(self))
 
     def directory(self):
-        folder = QFileDialog.getExistingDirectory(self, "添加文件夹内的 DXF 图纸")
+        folder = QFileDialog.getExistingDirectory(self, "添加文件夹内的 DWG 和 DXF 图纸")
         if folder:
             self.add_paths([folder])
 

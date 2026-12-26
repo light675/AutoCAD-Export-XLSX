@@ -56,7 +56,7 @@ class NamePage(QWidget):
         header.addWidget(self.recent)
         self.outer.addLayout(header)
         self.subtitle = label(
-            "导入缺名称的 CSV 或 XLSX，可选一份已命名的表格或 DXF 作参考。已有名称、公式与合并区域会保留。",
+            "导入缺名称的 CSV 或 XLSX，可选一份已命名的表格或 DWG、DXF 作参考。已有名称、公式与合并区域会保留。",
             "note",
             wrap=True,
         )
@@ -72,7 +72,7 @@ class NamePage(QWidget):
         self.outer.addWidget(controls)
         self.inputs = layout(controls, vertical=True, margin=(16, 12, 16, 12), gap=8)
         self.source = field("选择原表，或拖入 CSV / XLSX", 1024)
-        self.reference = field("可选 · 已命名的 DXF、CSV 或 XLSX", 1024)
+        self.reference = field("可选 · 已命名的 DWG、DXF、CSV 或 XLSX", 1024)
         for name, edit, is_ref in (("待补表格", self.source, False), ("参考文件", self.reference, True)):
             row = layout(gap=8)
             row.addWidget(label(name, "field"))
@@ -181,7 +181,7 @@ class NamePage(QWidget):
             self,
             "选择已命名的参考文件" if ref else "选择要补名的表格",
             "",
-            "参考文件 (*.csv *.xlsx *.dxf)" if ref else "明细表 (*.csv *.xlsx)",
+            "参考文件 (*.csv *.xlsx *.dxf *.dwg)" if ref else "明细表 (*.csv *.xlsx)",
         )
         if path:
             self.assign(path, ref)
@@ -198,10 +198,10 @@ class NamePage(QWidget):
     def drop_files(self, paths):
         paths = [Path(p) for p in paths]
         tables = [p for p in paths if p.suffix.lower() in (".csv", ".xlsx")]
-        drawings = [p for p in paths if p.suffix.lower() == ".dxf"]
+        drawings = [p for p in paths if p.suffix.lower() in (".dxf", ".dwg")]
         if len(paths) > 2 or len(drawings) > 1 or len(tables) + len(drawings) != len(paths):
             QMessageBox.information(
-                self, "请核对文件", "请拖入一张 CSV / XLSX 表格，可同时选择一份表格或 DXF 作参考。"
+                self, "请核对文件", "请拖入一张 CSV / XLSX 表格，可同时选择一份表格或 DWG、DXF 作参考。"
             )
             return
         if tables and not self.assign(tables[0]):

@@ -220,11 +220,13 @@ def suggest(rows: list[Item], reference: list[Item] | None = None):
 
 
 def reference_rows(path: Path) -> list[Item]:
-    if path.suffix.casefold() == ".dxf":
+    if path.suffix.casefold() in (".dxf", ".dwg"):
         from export_factory_csv import analyze_dxf
 
         tables = analyze_dxf(path)
-        return [as_item(row, f"R{i}", "DXF", i, 0) for i, row in enumerate(tables.latest, 1)]
+        return [
+            as_item(row, f"R{i}", path.suffix[1:].upper(), i, 0) for i, row in enumerate(tables.latest, 1)
+        ]
     return inspect_table(path).rows
 
 
