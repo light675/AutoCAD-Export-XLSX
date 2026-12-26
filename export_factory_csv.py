@@ -13,6 +13,10 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from drawing.cabinet.checks import Report as CabinetReport
 
 from cad_tables import (
     INDEX_COLUMNS,
@@ -532,6 +536,11 @@ class ExportTables:
     ocr_pages: list[dict] = field(default_factory=list)
     ocr_lines: list[dict] = field(default_factory=list)
     ocr_cells: list[dict] = field(default_factory=list)
+    panels: list[dict] = field(default_factory=list)
+    geometry: list[dict] = field(default_factory=list)
+    contacts: list[dict] = field(default_factory=list)
+    geometry_notes: list[dict] = field(default_factory=list)
+    cabinet: CabinetReport | None = None
 
     @property
     def outside(self):
@@ -1195,6 +1204,12 @@ def analyze_dxf(
     if progress:
         progress("整理板件、材料与版本")
     tables = build_tables(drawings)
+    from drawing.cabinet.dxf import Reader
+    from drawing.cabinet.report import attach
+
+    if progress:
+        progress("核对三维板件与接触关系")
+    attach(tables, Reader(drawing_unit).read(selected))
     if mode == "recover":
         add_issue(
             tables.issues,

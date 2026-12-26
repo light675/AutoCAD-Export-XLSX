@@ -100,7 +100,7 @@ def show_text(headers, data):
 
 
 class Results(QWidget):
-    def __init__(self, back):
+    def __init__(self, back, cabinet=None):
         super().__init__()
         self.finished = []
         self.current = None
@@ -144,6 +144,9 @@ class Results(QWidget):
         self.review_scan = button("对照原图", self.open_scan, "flat", "search")
         self.review_scan.hide()
         tools.addWidget(self.review_scan)
+        self.cabinet = button("三维核查", lambda: cabinet(self.current) if cabinet else None, "flat", "cube")
+        self.cabinet.hide()
+        tools.addWidget(self.cabinet)
         self.folder = button("打开目录", self.open_folder, "", "folder")
         self.book = button("打开 Excel", self.open_book, "primary", "sheet")
         tools.addWidget(self.folder)
@@ -299,6 +302,7 @@ class Results(QWidget):
         self.folder.setEnabled(not failed)
         self.book.setEnabled(not failed)
         self.review_scan.setVisible(not failed and bool(result.counts.get("ocr_pages")))
+        self.cabinet.setVisible(not failed and bool(result.counts.get("spatial") or result.outlines))
         if failed:
             self.failure_message.setText(result)
             return
@@ -316,6 +320,8 @@ class Results(QWidget):
                 text = "暂无计入行"
             self.quote_status.setText(text)
             self.quote_status.show()
+        elif stats.get("spatial"):
+            first, last = ("三维板件", "spatial"), ("几何问题", "geometry")
         elif stats.get("ocr_pages"):
             first, last = ("扫描页数", "ocr_pages"), ("文字框", "ocr_cells")
         elif stats["index"] or stats["materials"]:

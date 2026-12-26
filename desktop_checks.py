@@ -195,6 +195,9 @@ def statistics(tables, lines):
         "ocr_pages": len(tables.ocr_pages),
         "ocr_lines": len(tables.ocr_lines),
         "ocr_cells": len(tables.ocr_cells),
+        "spatial": len(tables.panels),
+        "geometry": len(tables.geometry),
+        "contacts": len(tables.contacts),
     }
 
 
@@ -233,6 +236,11 @@ def make_result(source: Path, workbook: Path, tables, lines, project: Project):
     from csv_to_quote_xlsx import REPORT_VIEWS
 
     result = Result(source.name, workbook.name, statistics(tables, lines))
+    from dataclasses import asdict
+
+    from drawing.cabinet.layout import outlines
+
+    result.outlines = [asdict(o) for o in outlines(tables.latest)[:PREVIEW_LIMIT]]
     result.issues = [{k: str(v)[:2000] for k, v in row.items()} for row in tables.issues[:PREVIEW_LIMIT]]
     if lines:
         prices, amounts = price_snapshot(lines, project.prices)
@@ -348,6 +356,10 @@ def write_project_sheet(wb, project, source, tables, lines):
     )
     if counts["pairs"]:
         details += f" 另有 {counts['pairs']} 条二项尺寸未计价。"
+    if counts["spatial"]:
+        details += f" 共检查 {counts['spatial']} 块三维板件，发现 {counts['geometry']} 条核查事项。"
+    if counts["ocr_pages"]:
+        details += f" 扫描 {counts['ocr_pages']} 页，识别 {counts['ocr_cells']} 个文字框。"
     for r, value in [
         (14, details),
         (15, "核查结果来自图纸规则。每个问题可能涉及多行，请结合原图和工艺要求复核。"),
@@ -361,8 +373,8 @@ def write_project_sheet(wb, project, source, tables, lines):
         span(ws, r, 1, 8, value, bg=MIST if r == 14 else PAPER, color=TEXT, indent=1, wrap=True)
         ws.row_dimensions[r].height = height_for(value, 120, minimum=23)
     destinations = [s for s in wb.sheetnames if s != ws.title]
-    for i, name in enumerate(destinations[:12]):
+    for i, name in enumerate(destinations):
         r, c = 18 + i // 4, 1 + (i % 4) * 2
         ws.row_dimensions[r].height = 28
         link(span(ws, r, c, c + 1, name, align="center", bg=MINT, separator=PAPER, bottom=PAPER), name, "A1")
-    setup(ws, "A1:H20", one_page=True)
+    setup(ws, f"A1:H{max(20, 17+(len(destinations)+3)//4)}", one_page=True)

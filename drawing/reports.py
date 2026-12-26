@@ -7,6 +7,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .cabinet.exchange import ANGLES, BOUND_HIGH, BOUND_LOW, CENTER, COLUMNS, SIZE
+
+CABINET_NUMBERS = {
+    *CENTER,
+    *SIZE,
+    *ANGLES,
+    *BOUND_LOW,
+    *BOUND_HIGH,
+    "面间隙(mm)",
+    "接触面积(mm²)",
+    "读数",
+}
+
 
 @dataclass(frozen=True)
 class Report:
@@ -62,5 +75,47 @@ EXTRA_REPORTS = (
         "文字定位",
         "坐标单位为像素，原点位于摆正后页面左上角。通过定位号可查找整行及对应的报价明细。",
         {"定位号": 15, "页码": 9, "文字": 46, "置信度": 13, "左": 10, "上": 10, "右": 10, "下": 10},
+    ),
+    Report(
+        "panels",
+        "三维板件",
+        "请按柜号独立核查。各板件绕中心依次沿世界 X、Y、Z 轴旋转，尺寸为旋转前的局部尺寸。",
+        {key: {"部件名称": 25, "来源": 38, "柜号": 20}.get(key, 16) for key in COLUMNS},
+    ),
+    Report(
+        "geometry",
+        "三维问题",
+        "请按编号回查三维板件与实际图纸。干涉值为最小平移量。推演模型的结论仅适用于输入的假设。",
+        {
+            "级别": 12,
+            "核查项目": 23,
+            "柜号": 19,
+            "关联板件": 24,
+            "名称": 32,
+            "读数": 15,
+            "单位": 10,
+            "说明": 65,
+        },
+    ),
+    Report(
+        "contacts",
+        "接触关系",
+        "几何面接触不代表已经固定。负间隙表示公差内的穿入，法向量按世界 X、Y、Z 排列。",
+        {
+            "柜号": 20,
+            "板件 A": 16,
+            "板件 B": 16,
+            "名称 A": 25,
+            "名称 B": 25,
+            "面间隙(mm)": 16,
+            "接触面积(mm²)": 19,
+            "A 指向 B 的法向": 32,
+        },
+    ),
+    Report(
+        "geometry_notes",
+        "检查条件",
+        "本次模型的推演假设、单位与未覆盖对象。",
+        {"序号": 11, "检查说明": 100},
     ),
 )

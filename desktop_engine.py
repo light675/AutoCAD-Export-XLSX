@@ -153,6 +153,10 @@ def export_to_stage(source: Path | None, stage: Path, project: Project, progress
         raise ValueError("请选择 DXF、下料表、PDF 或扫描图片。")
     progress("核对版本、尺寸、数量与客户资料")
     lines = check_tables(tables, project, from_csv=is_csv)
+    if tables.cabinet is not None:
+        from drawing.cabinet.exchange import write_model
+
+        write_model(tables.cabinet.assembly, stage / "三维检查" / "柜体模型.json")
     if project.save_csv and not is_csv:
         progress("写入 CSV 明细")
         write_reports_csv(source, tables, stage / "CSV", skip_empty=True)

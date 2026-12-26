@@ -22,7 +22,7 @@ from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Font
 
-from drawing.reports import EXTRA_REPORTS
+from drawing.reports import CABINET_NUMBERS, EXTRA_REPORTS
 from quote_data import ACTIONS, UNITS, date_value, number, prepare_lines, read_csv
 from review_groups import REVIEW, write_review
 from workbook_style import (
@@ -1019,6 +1019,7 @@ REPORT_VIEWS = [
     *(report.view() for report in EXTRA_REPORTS),
 ]
 NUMERIC_FIELDS = {
+    *CABINET_NUMBERS,
     "页码", "文字框", "低分行", "旋转", "纠偏", "像素宽", "像素高", "明细", "置信度", "左", "上", "右", "下",
     "尺寸一(mm)",
     "尺寸二(mm)",
@@ -1185,6 +1186,12 @@ def create_workbook(source: Path, rows: list[dict], path: Path, *, tables=None, 
         write_summary(summary, lines, grand)
     if tables is not None:
         write_reports(wb, tables, source)
+        if tables.cabinet is not None:
+            from drawing.cabinet.report import dashboard
+
+            dashboard(wb, tables.cabinet, source, project)
+            if not lines:
+                wb.move_sheet("三维结构概览", offset=1-len(wb.sheetnames))
     if project is not None and tables is not None:
         from desktop_checks import write_project_sheet
 

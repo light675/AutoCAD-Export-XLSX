@@ -67,6 +67,9 @@ def help_dialog(owner):
         <p>在 Excel 或 WPS 打开工作簿计算公式。报价页 M 列可改为计入、待核或排除，只有计入行参与合计。
         分类单价页可批量填价，报价页 J 列可单独改价。漏价时显示待补全。无板件时会整理可识别的目录、材料和文字。</p>
         <p>点「打开目录」可找回文件。新导出会自动编号，保留原图和已填价格。关闭软件后可在输出目录重新打开工作簿。</p>
+        <h3>柜体三维检查</h3>
+        <p>在「三维柜体」可按尺寸建柜、导入三维 DXF 或板件坐标表。点击「保存模型」可取得 CSV 或 JSON 模板。选中问题高亮相应的板件，双击板件可编辑尺寸、位置和铰链方向。</p>
+        <p>二维下料表若有整柜外廓，可从核查结果进入推演，先确认三项尺寸顺序。推演只检查当前假设。三维几何检查不替代承载力、五金和安装安全验算。</p>
         <h3>开源与许可</h3>
         <p>原作者 light675 · <a href="https://github.com/light675/AutoCAD-Export-XLSX">项目主页</a> · Apache License 2.0。
         分发二次开发版本时须保留适用的原作者署名，详见 LICENSE 和 NOTICE。</p>
@@ -117,15 +120,15 @@ class Window(QMainWindow):
         logo.addWidget(mark)
         brand_text = layout(vertical=True, gap=1)
         brand_text.addWidget(label(APP_TITLE, "brand"))
-        brand_text.addWidget(label("CAD  /  OCR  /  3D", "brandSub"))
+        brand_text.addWidget(label("CAD · OCR · 3D", "brandSub"))
         logo.addLayout(brand_text)
         logo.addStretch()
         nav.addLayout(logo)
-        nav.addSpacing(31)
+        nav.addSpacing(15)
         self.group = QButtonGroup(self)
         self.nav = []
         for i, (title, glyph) in enumerate(
-            [("导出工作台", "home"), ("核查结果", "checks"), ("导出设置", "settings")]
+            [("导出工作台", "home"), ("核查结果", "checks"), ("导出设置", "settings"), ("三维柜体", "cube")]
         ):
             item = button(
                 "  " + title, lambda checked=False, i=i: self.show_page(i), "nav", glyph, color="#CEEEE6"
@@ -133,7 +136,9 @@ class Window(QMainWindow):
             item.setCheckable(True)
             self.group.addButton(item, i)
             self.nav.append(item)
-            nav.addWidget(item)
+            if i != 2:
+                nav.addWidget(item)
+        nav.addWidget(self.nav[2])
         nav.addStretch()
         nav.addWidget(button("  使用说明", lambda: help_dialog(self), "nav", "help", color="#C2DBD6"))
         line = frame("line")
@@ -143,7 +148,7 @@ class Window(QMainWindow):
         lock = label()
         lock.setPixmap(icon("lock", "#85CAB5").pixmap(16, 16))
         status.addWidget(lock)
-        status.addWidget(label("本机离线处理", "navSmall"))
+        status.addWidget(label("默认离线处理", "navSmall"))
         status.addStretch()
         nav.addLayout(status)
         version = layout(margin=(12, 2, 0, 4))
@@ -172,7 +177,8 @@ class Window(QMainWindow):
         body.addWidget(self.details)
         body.addStretch()
         self.settings = Settings(lambda: self.show_page(0))
-        self.results = Results(lambda: self.show_page(0))
+        self.results = Results(lambda: self.show_page(0), self.open_cabinet)
+        self.cabinet = None
         for page in [work, self.results, self.settings.page]:
             self.pages.addWidget(page)
 
@@ -222,11 +228,21 @@ class Window(QMainWindow):
         QTimer.singleShot(0, self.update_folder)
 
     def show_page(self, index):
+        if index == 3 and self.cabinet is None:
+            from drawing.ui.cabinet_page import CabinetPage
+
+            self.cabinet = CabinetPage(self)
+            self.pages.insertWidget(3, self.cabinet)
         self.pages.setCurrentIndex(index)
         self.nav[index].setChecked(True)
         if index == 0:
             self.active_settings.setText(self.settings.summary())
             QTimer.singleShot(0, self.update_folder)
+
+    def open_cabinet(self, result):
+        if result is not None:
+            self.show_page(3)
+            self.cabinet.use_result(result, getattr(self.results, "project", None))
 
     def update_folder(self):
         text = str(self.output)
@@ -390,6 +406,8 @@ class Window(QMainWindow):
             self.jobs.cancel()
 
     def closeEvent(self, event):
+        if self.cabinet:
+            self.cabinet.reader.stop()
         if self.jobs.active:
             self.cancel()
         if self.jobs.active:

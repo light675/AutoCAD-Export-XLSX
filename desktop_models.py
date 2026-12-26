@@ -78,6 +78,7 @@ class Result:
     issues: list[dict] = field(default_factory=list)
     previews: dict[str, tuple[list[str], list[list[str]], int]] = field(default_factory=dict)
     folder: str = ""
+    outlines: list[dict] = field(default_factory=list)
 
 
 def read_profile(path: Path) -> dict[str, str]:
