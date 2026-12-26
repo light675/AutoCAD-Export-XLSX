@@ -17,6 +17,7 @@ from cutlist_parser import (
     FORMULA_RE,
     code_key,
     dimensions,
+    join_thickness,
     normalize_text,
     numeric_text,
     parse_qty,
@@ -88,7 +89,7 @@ def expand_spec(row: dict):
     raw = row.get("规格")
     if not raw:
         return
-    spec = normalize_text(raw).strip()
+    spec = join_thickness(normalize_text(raw).strip())
     match = FORMULA_RE.fullmatch(spec)
     try:
         if not match:

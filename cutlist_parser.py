@@ -49,6 +49,21 @@ FORMULA_RE = re.compile(
     re.I,
 )
 ANY_MULT_RE = re.compile(rf"{_VALUE}\s*(?:{_UNIT})?\s*{_AXIS}?\s*{_TIMES}\s*{_AXIS}?\s*\d+", re.I)
+# “900×450，厚18mm”和“900×450 18厚”必须有明确的厚度标记，且不跨越工艺文字。
+_PAIR_VALUE = rf"{_VALUE}(?:\s*{_UNIT})?"
+_PAIR_PATTERN = (
+    rf"(?<![\d.])(?P<first>{_DIM})\s*{_TIMES}\s*(?P<second>(?:[宽W]\s*[:=]?\s*)?{_PAIR_VALUE}(?:\s*[宽W])?)"
+)
+_SEPARATE_THICKNESS = re.compile(
+    rf"{_PAIR_PATTERN}(?:\s*[,;、]\s*|\s+)(?:厚(?:度)?\s*[:=]?\s*(?P<prefix>{_PAIR_VALUE})|"
+    rf"(?P<suffix>{_PAIR_VALUE})\s*厚)(?![\d.])",
+    re.I,
+)
+_PAIR_RE = re.compile(
+    rf"{_PAIR_PATTERN}(?:\s*(?:=|{_QUANTITY_LABEL}|共|计)\s*(?P<count>{_COUNT})(?:\s*{_PIECES})?"
+    rf"|\s*(?P<pieces>{_COUNT})\s*{_PIECES})?",
+    re.I,
+)
 # 含三维乘号但属于“开槽/沉口/缺口”工艺说明（无 =数量 时跳过，不当作下料板件）
 NON_CUT_FEATURE_RE = re.compile(r"(?:开槽|沉口|深槽|凹槽|工艺缝|工艺口|胶缝|缺口|空位|龙骨)")
 OPEN_DEEP_RE = re.compile(r"开\s*[^=\n]{0,30}深")
@@ -193,12 +208,11 @@ def parse_qty(num_str: str | None, cn_str: str | None) -> tuple[int | float, str
     return (int(qty) if float(qty).is_integer() else qty), source
 
 
-def dimensions(match: re.Match) -> tuple[float, float, float]:
-    raw = [match[k].lower() for k in ("first", "second", "third")]
+def dimension_values(raw: list[str]) -> list[float]:
     units = [re.search(_UNIT, s) for s in raw]
     scales = {"m": 1000, "米": 1000, "cm": 10, "厘米": 10, "公分": 10}
     # 120×60×1.8cm 表示三边共用一个单位。逐边标注时未标的一边仍按毫米处理。
-    common = units[-1] if not any(units[:2]) else None
+    common = units[-1] if not any(units[:-1]) else None
     dims = []
     for part, unit in zip(raw, units):
         u = unit or common
@@ -206,12 +220,65 @@ def dimensions(match: re.Match) -> tuple[float, float, float]:
         if not math.isfinite(value) or value <= 0 or round(value, 6) == 0:
             raise ValueError("尺寸无效")
         dims.append(value)
+    return dims
+
+
+def dimensions(match: re.Match) -> tuple[float, float, float]:
+    raw = [match[k].lower() for k in ("first", "second", "third")]
+    dims = dimension_values(raw)
     # 仅在三轴均明确时重排。常见的长、宽、高等其他标注保持原顺序。
     axes = [re.sub(r"[^长宽厚lwt]", "", re.sub(_UNIT, "", s)) for s in raw]
     axes = [{"长": "l", "宽": "w", "厚": "t"}.get(a, a) for a in axes]
     if set(axes) == {"l", "w", "t"}:
         dims = [dims[axes.index(a)] for a in "lwt"]
     return dims[0], dims[1], dims[2]
+
+
+def join_thickness(text: str) -> str:
+    """只有明确、紧邻的厚度可组成三项规格。末尾的厚度单位不可反推前两项的单位。"""
+    if "厚" not in text or FORMULA_RE.search(text):
+        return text
+
+    def convert(m):
+        try:
+            a, b = dimension_values([m[k].lower() for k in ("first", "second")])
+        except ValueError:
+            return m[0]
+        return f"{numeric_text(a)}mm×{numeric_text(b)}mm×{m['prefix'] or m['suffix']}"
+
+    return _SEPARATE_THICKNESS.sub(convert, text)
+
+
+def dimension_pair(line: str) -> dict | None:
+    """只提取独立二项标注的数值，不推测第三边、方向或缺省数量。"""
+    text = normalize_text(line)
+    if FORMULA_RE.search(text) or _SEPARATE_THICKNESS.search(text):
+        return None
+    matches = list(_PAIR_RE.finditer(text))
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    before, after = text[: match.start()].rstrip(), text[match.end() :].lstrip()
+    if (
+        before.endswith(("-", "~", "至", "±", "*", "×"))
+        or re.search(r"(?<![A-Za-z0-9_-])\d+[, ]+$", text[: match.start()])
+        or re.match(rf"(?:{_TIMES}|=|\.\d|[+/,~至±-]\s*\d|数量|件数|qty|quantity)", after, re.I)
+    ):
+        return None
+    try:
+        a, b = dimension_values([match[k].lower() for k in ("first", "second")])
+        qty = parse_qty(match["count"], match["pieces"])[0] if match["count"] or match["pieces"] else ""
+    except ValueError:
+        return None
+    kind = "二项标注"
+    note = "尺寸方向及第三边未确认，请核对用途。"
+    if re.search(r"\bTV\b|电视机|显示器|冰箱|洗衣机|烤箱|空调|油烟机|洗碗机", text, re.I):
+        kind, note = "疑似设备外形", "请对照设备安装图核对外形和预留空间。"
+    elif re.search(r"整宽板|备料|开[一二三四五六七八九十两\d]+[块片]|做面板", text):
+        kind, note = "备料说明", "请区分毛料与成品，另行核对开料数量、厚度和余量。"
+    elif re.search(r"板线|线条|压条|封边条|立板|踢脚|横条|收边", text):
+        kind, note = "疑似线条或板件", "可能是截面尺寸，请核查长度、宽度和厚度。"
+    return {"类别": kind, "尺寸一(mm)": a, "尺寸二(mm)": b, "标注数量": qty, "处理建议": note}
 
 
 def is_feature(line: str, match: re.Match) -> bool:
@@ -261,7 +328,7 @@ def parse_block_cutlist(raw_text: str, fallback_code: str = "") -> tuple[list[di
     for line_index, raw in enumerate(raw_text.splitlines()):
         if not raw.strip():
             continue
-        normalized = normalize_text(raw.strip())
+        normalized = join_thickness(normalize_text(raw.strip()))
         if pairs and re.fullmatch(rf"(?:=|{_QUANTITY_LABEL})\s*{_COUNT}\s*{_PIECES}?", normalized, re.I):
             prev, original, pos = pairs[-1]
             hit = FORMULA_RE.search(prev)

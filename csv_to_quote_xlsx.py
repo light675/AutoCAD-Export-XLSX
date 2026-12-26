@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from io import BytesIO
 from itertools import groupby
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -108,7 +109,7 @@ def short_label(value, limit=80):
     return value[: max(1, (limit - 12) // 2)] + "…见台账"
 
 
-def write_rates(ws, lines):
+def write_rates(ws, lines, prices=None):
     """按大类及单位一次填价。单行已有单价或手工改价优先。"""
     categories = sorted({line.category for line in lines})
     dims = (24,) + (14,) * len(UNITS) + (14,)
@@ -154,6 +155,7 @@ def write_rates(ws, lines):
                 ws,
                 r,
                 c,
+                (prices or {}).get(UNITS[c - 2]),
                 bg=INPUT if r % 2 else "F5FAFF",
                 color=BLUE,
                 align="right",
@@ -216,6 +218,29 @@ def fee_amount(row):
     )
 
 
+def prepare_logo(logo_path, width=156, height=72):
+    """将标志居中并限制实际嵌入的像素，不在工作簿中附带原图或 EXIF 等信息。"""
+    from PIL import Image, ImageOps
+
+    with Image.open(logo_path) as original:
+        if original.width * original.height > 30_000_000:
+            raise ValueError("公司标志不能超过 3000 万像素。")
+        picture = ImageOps.exif_transpose(original).convert("RGBA")
+    canvas = Image.new("RGBA", (width * 3, height * 3), (255, 255, 255, 0))
+    ratio = min((width - 22) * 3 / picture.width, (height - 12) * 3 / picture.height)
+    small = picture.resize(
+        (max(1, round(picture.width * ratio)), max(1, round(picture.height * ratio))),
+        getattr(Image, "Resampling", Image).LANCZOS,
+    )
+    canvas.paste(small, ((canvas.width - small.width) // 2, (canvas.height - small.height) // 2))
+    stream = BytesIO()
+    canvas.save(stream, format="PNG")
+    stream.seek(0)
+    image = XLImage(stream)
+    image.width, image.height = width, height
+    return image
+
+
 def write_heading(ws, cfg, logo_path, source, lines, end, grand):
     widths(ws, PRINT_WIDTHS)
     ws.sheet_properties.tabColor = INK
@@ -225,9 +250,7 @@ def write_heading(ws, cfg, logo_path, source, lines, end, grand):
     logo = None
     if logo_path:
         try:
-            logo = XLImage(str(logo_path))
-            factor = min(130 / logo.width, 60 / logo.height)
-            logo.width, logo.height = int(logo.width * factor), int(logo.height * factor)
+            logo = prepare_logo(logo_path)
         except (OSError, ImportError, ValueError) as exc:
             print(f"[警告] Logo 不可用，使用文字。{exc}")
     brand = cfg["brand_fallback_text"]
@@ -248,6 +271,8 @@ def write_heading(ws, cfg, logo_path, source, lines, end, grand):
         if logo:
             ws.add_image(logo, "A1")
     title_col = 3 if logo or brand else 1
+    if display_width(cfg["quote_title"]) > (43 if title_col == 3 else 55):
+        ws.row_dimensions[2].height = 57
     span(
         ws,
         1,
@@ -294,6 +319,8 @@ def write_heading(ws, cfg, logo_path, source, lines, end, grand):
     if REVIEW in ws.parent.sheetnames:
         link(progress, REVIEW, "A1")
     src = f"来源文件  {source.name}"
+    if cfg.get("project"):
+        src = f"项目  {cfg['project']}    {src}"
     span(ws, 3, 1, 8, src, color=MUTED, indent=1, bottom=GOLD, wrap=True)
     ws.row_dimensions[3].height = height_for(src, sum(PRINT_WIDTHS[:8]))
     days = sorted(
@@ -309,9 +336,9 @@ def write_heading(ws, cfg, logo_path, source, lines, end, grand):
             client = match[1] + "（按文件名推断）"
     for r, (label, value, factory, field) in enumerate(
         [
-            ("客户名称", client, "供货方", "factory_name"),
-            ("联系电话", "", "业务联系", "factory_phone_boss"),
-            ("安装地址", "", "工厂地址", "factory_addr"),
+            ("客户名称", cfg.get("customer") or client, "供货方", "factory_name"),
+            ("联系电话", cfg.get("customer_phone", ""), "业务联系", "factory_phone_boss"),
+            ("安装地址", cfg.get("address", ""), "工厂地址", "factory_addr"),
         ],
         4,
     ):
@@ -921,6 +948,25 @@ REPORT_VIEWS = [
         },
     ),
     (
+        "pairs",
+        "二项尺寸核对",
+        "按标注次序列出两项尺寸，不推断用途、方向或缺少的尺寸。未计入报价。",
+        {
+            "类别": 22,
+            "尺寸一(mm)": 16,
+            "尺寸二(mm)": 16,
+            "标注数量": 13,
+            "处理建议": 38,
+            "原始标注": 44,
+            "图框ID": 13,
+            "布局": 13,
+            "图层": 18,
+            "文字Handle": 18,
+            "X": 16,
+            "Y": 16,
+        },
+    ),
+    (
         "parts",
         "部件加工",
         "长度单位为毫米。近邻匹配的备注需要回图确认。",
@@ -971,6 +1017,9 @@ REPORT_VIEWS = [
     ),
 ]
 NUMERIC_FIELDS = {
+    "尺寸一(mm)",
+    "尺寸二(mm)",
+    "标注数量",
     "数量",
     "长(mm)",
     "宽(mm)",
@@ -1109,15 +1158,20 @@ def save_workbook(wb, path: Path):
         temp.unlink(missing_ok=True)
 
 
-def create_workbook(source: Path, rows: list[dict], path: Path, *, tables=None):
+def create_workbook(source: Path, rows: list[dict], path: Path, *, tables=None, project=None):
     lines = prepare_lines(rows)
     wb = Workbook()
     wb.remove(wb.active)
     if lines:
-        cfg, logo = load_config(source.resolve().parent)
+        if project is None:
+            cfg, logo = load_config(source.resolve().parent)
+        else:
+            # 桌面版只采用用户在界面里确认的内容，避免误带其他项目的品牌或付款条款。
+            cfg = {**DEFAULT_CONFIG, **project.quote_config()}
+            logo = Path(project.logo) if project.logo else None
         quote, summary, ledger = [wb.create_sheet(name) for name in (QUOTE, SUMMARY, LEDGER)]
         last = DATA_START + len(lines) - 1
-        category_rows = write_rates(wb.create_sheet(RATES), lines)
+        category_rows = write_rates(wb.create_sheet(RATES), lines, project.prices if project else None)
         group_actions = write_review(wb, lines, DATA_START, QUOTE)
         write_lines(quote, lines, last, category_rows, group_actions)
         grand = write_totals(quote, cfg, last)
@@ -1126,6 +1180,10 @@ def create_workbook(source: Path, rows: list[dict], path: Path, *, tables=None):
         write_summary(summary, lines, grand)
     if tables is not None:
         write_reports(wb, tables, source)
+    if project is not None and tables is not None:
+        from desktop_checks import write_project_sheet
+
+        write_project_sheet(wb, project, source, tables, lines)
     if not wb.worksheets:
         raise ValueError("没有可以写入的记录")
     wb.calculation.calcMode = "auto"

@@ -5,6 +5,7 @@ import unittest
 
 from cutlist_parser import (
     code_key,
+    dimension_pair,
     extract_part_code,
     parse_block_cutlist,
     parse_valid_date,
@@ -17,6 +18,22 @@ class ParserTests(unittest.TestCase):
         rows, missed = parse_block_cutlist(line)
         self.assertEqual(missed, [])
         return [(r["L"], r["W"], r["T"], r["qty"]) for r in rows]
+
+    def test_separate_thickness_is_local_and_preserves_units(self):
+        for raw in ("840×330，厚18mm，数量2", "84×33cm 1.8cm厚=两件", "840*330 厚度：1.8cm=2"):
+            self.assertEqual(self.parts(raw), [("840", "330", "18", 2)])
+            self.assertIsNone(dimension_pair(raw))
+        text = "备料 1800×500整宽板开两块5mm厚做板"
+        self.assertEqual(parse_block_cutlist(text), ([], [text]))
+        self.assertEqual(dimension_pair(text)["类别"], "备料说明")
+
+    def test_pair_has_no_default_quantity_or_direction(self):
+        size = dimension_pair("收边条 14×2cm")
+        self.assertEqual([size[k] for k in ("尺寸一(mm)", "尺寸二(mm)", "标注数量")], [140, 20, ""])
+        self.assertEqual(dimension_pair("B02 150×20=两件")["标注数量"], 2)
+        for raw in ("-100*400", "150*20*?", "210×120±3", "410*380=1-3", "0*100", "400*200 和 500*300"):
+            with self.subTest(raw=raw):
+                self.assertIsNone(dimension_pair(raw))
 
     def test_dates_include_leap_years(self):
         for text in ("２０２４年２月２９日", "下单日期 2024.2.29", "20240229", "2024/02/29"):

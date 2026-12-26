@@ -1,0 +1,488 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
+"""图纸出表图形入口。依赖 Qt Widgets，所有图纸解析均在本机独立进程执行。"""
+
+from __future__ import annotations
+
+import json
+import multiprocessing
+import sys
+import time
+from pathlib import Path
+
+if __name__ == "__main__":
+    # 必须在载入 Qt 前分流 PyInstaller 的子进程，否则会递归启动桌面窗口。
+    multiprocessing.freeze_support()
+
+from PySide6.QtCore import QLibraryInfo, QStandardPaths, Qt, QTimer, QTranslator
+from PySide6.QtGui import QFontMetrics
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QDialog,
+    QFileDialog,
+    QMainWindow,
+    QMessageBox,
+    QProgressBar,
+    QSizePolicy,
+    QStackedWidget,
+    QTextBrowser,
+    QWidget,
+)
+
+from desktop_forms import Details, Settings, Sources
+from desktop_jobs import Jobs
+from desktop_models import APP_TITLE, DEMO_NAME, VERSION, read_profile, save_profile
+from desktop_results import Results
+from desktop_style import STYLE, button, frame, label, layout, scroll_panel
+from desktop_visuals import GREEN, MUTED, app_icon, brand, icon
+
+
+def app_folder():
+    return Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+
+
+def help_dialog(owner):
+    view = QDialog(owner)
+    view.setWindowTitle("使用说明")
+    view.resize(660, 580)
+    panel = layout(view, vertical=True, margin=22, gap=14)
+    panel.addWidget(label(f"{APP_TITLE}    {VERSION}", "h2"))
+    browser = QTextBrowser()
+    browser.setOpenExternalLinks(True)
+    browser.setHtml("""
+        <h3>第一次使用</h3>
+        <p>点击「试用样例」再点「检查并导出」，即可生成一张演示 DXF 和对应工作簿。正式使用时移除样例，再添加自己的文件。</p>
+        <p>支持可编辑文字的 DXF、下料 CSV。DWG、DWF 和 DWFx 请从原始 CAD 源图另存为 DXF。扫描图片和已转曲的文字无法直接识别。</p>
+        <h3>填写资料和价格</h3>
+        <p>公司与客户资料选填，本次填写内容用于同批所有文件。不同客户请分批导出。客户名称留空时读取图纸标注。
+        「记住公司资料」只在本机保存公司栏和标志路径，取消勾选即可删除。请妥善保管生成的文件。</p>
+        <p>在「导出设置」填写报价标题、默认单价或板材限制。初次请先试用默认图层。若图框无法识别，可输入实际图层名称再试。</p>
+        <h3>如何核对</h3>
+        <p>检查顺序建议为客户与版本、规格和数量、单价。问题数与待核明细行数是两种统计，一条问题可能对应多行。
+        对照图纸的布局、坐标和句柄检查来源。部分标注只有图框位置。双击带有板件编号的问题可筛选同编号明细。</p>
+        <p>二项尺寸核对页保留只写了两项尺寸的图纸标注，不进入报价。产品小计是导出时的计入金额，不含附加费，缺价时不显示小计。</p>
+        <p>在 Excel 或 WPS 打开工作簿计算公式。报价页 M 列可改为计入、待核或排除，只有计入行参与合计。
+        分类单价页可批量填价，报价页 J 列可单独改价。漏价时显示待补全。无板件时会整理可识别的目录、材料和文字。</p>
+        <p>点「打开目录」可找回文件。新导出会自动编号，保留原图和已填价格。关闭软件后可在输出目录重新打开工作簿。</p>
+        <h3>开源与许可</h3>
+        <p>原作者 light675 · <a href="https://github.com/light675/AutoCAD-Export-XLSX">项目主页</a> · Apache License 2.0。
+        分发二次开发版本时须保留适用的原作者署名，详见 LICENSE 和 NOTICE。</p>
+        <p>界面动态使用 Qt、PySide6 和 Shiboken（LGPL v3）。允许替换兼容版本并为调试修改而进行逆向工程。
+        发行包附带第三方许可及相应源代码获取方式。</p>
+    """)
+    panel.addWidget(browser, 1)
+    panel.addWidget(button("知道了", view.accept, "primary"), 0, Qt.AlignRight)
+    view.exec()
+
+
+class Window(QMainWindow):
+    def __init__(self, output=None, profile=None, *, load_company=True):
+        super().__init__()
+        self.setWindowTitle(APP_TITLE + "  ·  DXF 转 Excel")
+        self.setMinimumSize(790, 420)
+        self.setAcceptDrops(True)
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1190, screen.width() - 40), min(820, screen.height() - 48))
+        self.output = Path(output) if output else app_folder() / "导出结果"
+        self.profile = (
+            Path(profile)
+            if profile
+            else Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)) / "company.json"
+        )
+        self.jobs = Jobs(self)
+        self.jobs.started.connect(self.started)
+        self.jobs.progress.connect(self.stage_changed)
+        self.jobs.finished_file.connect(self.file_done)
+        self.jobs.finished.connect(self.batch_done)
+        self.elapsed = QTimer(self)
+        self.elapsed.setInterval(500)
+        self.elapsed.timeout.connect(self.tick)
+        self.finished = []
+        base = QWidget()
+        base.setObjectName("canvas")
+        self.setCentralWidget(base)
+        root = layout(base, gap=0)
+        self.sidebar = frame("sidebar")
+        self.sidebar.setFixedWidth(194)
+        root.addWidget(self.sidebar)
+        self.pages = QStackedWidget()
+        root.addWidget(self.pages, 1)
+        nav = layout(self.sidebar, vertical=True, margin=(15, 25, 15, 20), gap=6)
+        logo = layout(margin=(6, 0, 0, 0), gap=9)
+        mark = label()
+        mark.setPixmap(brand(39))
+        logo.addWidget(mark)
+        brand_text = layout(vertical=True, gap=1)
+        brand_text.addWidget(label(APP_TITLE, "brand"))
+        brand_text.addWidget(label("DXF / EXCEL", "brandSub"))
+        logo.addLayout(brand_text)
+        logo.addStretch()
+        nav.addLayout(logo)
+        nav.addSpacing(31)
+        self.group = QButtonGroup(self)
+        self.nav = []
+        for i, (title, glyph) in enumerate(
+            [("导出工作台", "home"), ("核查结果", "checks"), ("导出设置", "settings")]
+        ):
+            item = button(
+                "  " + title, lambda checked=False, i=i: self.show_page(i), "nav", glyph, color="#CEEEE6"
+            )
+            item.setCheckable(True)
+            self.group.addButton(item, i)
+            self.nav.append(item)
+            nav.addWidget(item)
+        nav.addStretch()
+        nav.addWidget(button("  使用说明", lambda: help_dialog(self), "nav", "help", color="#C2DBD6"))
+        line = frame("line")
+        line.setStyleSheet("background:#345B56;")
+        nav.addWidget(line)
+        status = layout(margin=(11, 12, 0, 0), gap=7)
+        lock = label()
+        lock.setPixmap(icon("lock", "#85CAB5").pixmap(16, 16))
+        status.addWidget(lock)
+        status.addWidget(label("本机离线处理", "navSmall"))
+        status.addStretch()
+        nav.addLayout(status)
+        version = layout(margin=(12, 2, 0, 4))
+        version.addWidget(label(f"v{VERSION}   ·   light675", "navSmall"))
+        nav.addLayout(version)
+
+        work = QWidget()
+        work.setObjectName("page")
+        whole = layout(work, vertical=True, gap=0)
+        self.scroll, body = scroll_panel()
+        whole.addWidget(self.scroll, 1)
+        heading = layout(gap=4)
+        heading.addWidget(label("导出工作台", "heading"))
+        heading.addStretch()
+        self.active_settings = label("", "small")
+        heading.addWidget(self.active_settings)
+        heading.addSpacing(5)
+        self.options = button("导出设置", lambda: self.show_page(2), "flat", "settings")
+        heading.addWidget(self.options)
+        body.addLayout(heading)
+        self.subtitle = label("添加图纸并填写抬头信息，导出时自动检查版本、尺寸与数量。", "note", wrap=True)
+        body.addWidget(self.subtitle)
+        self.sources = Sources()
+        body.addWidget(self.sources)
+        self.details = Details()
+        body.addWidget(self.details)
+        body.addStretch()
+        self.settings = Settings(lambda: self.show_page(0))
+        self.results = Results(lambda: self.show_page(0))
+        for page in [work, self.results, self.settings.page]:
+            self.pages.addWidget(page)
+
+        foot = frame("footer")
+        whole.addWidget(foot)
+        bar = layout(foot, margin=(26, 14, 26, 14), gap=14)
+        self.output_panel = QWidget()
+        path = layout(self.output_panel, gap=8)
+        folder = label()
+        folder.setPixmap(icon("folder", MUTED).pixmap(21, 21))
+        path.addWidget(folder)
+        location = layout(vertical=True, gap=3)
+        location.addWidget(label("输出目录", "small"))
+        self.directory = label("", "detail")
+        self.directory.setMinimumWidth(60)
+        self.directory.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        location.addWidget(self.directory)
+        path.addLayout(location, 1)
+        self.change = button("更改", self.choose_output, "flat")
+        path.addWidget(self.change)
+        bar.addWidget(self.output_panel, 1)
+        self.running = QWidget()
+        active = layout(self.running, vertical=True, gap=8)
+        self.progress_text = label("", "detail")
+        self.progress_text.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        active.addWidget(self.progress_text)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        active.addWidget(self.progress)
+        self.running.hide()
+        bar.addWidget(self.running, 1)
+        self.cancel_button = button("停止导出", self.cancel, "danger")
+        self.cancel_button.hide()
+        bar.addWidget(self.cancel_button)
+        self.run_button = button("检查并导出", self.start, "run", "run")
+        bar.addWidget(self.run_button)
+        self.sources.changed.connect(self.sources_changed)
+        self.sources_changed()
+        self.show_page(0)
+        try:
+            if load_company:
+                self.details.load(read_profile(self.profile))
+        except (OSError, ValueError):
+            self.subtitle.setText("已保存的公司资料无法读取，请重新填写。")
+        self.details.remember.toggled.connect(self.remember_changed)
+        QTimer.singleShot(0, self.update_folder)
+
+    def show_page(self, index):
+        self.pages.setCurrentIndex(index)
+        self.nav[index].setChecked(True)
+        if index == 0:
+            self.active_settings.setText(self.settings.summary())
+            QTimer.singleShot(0, self.update_folder)
+
+    def update_folder(self):
+        text = str(self.output)
+        self.directory.setToolTip(text)
+        self.directory.setText(
+            QFontMetrics(self.directory.font()).elidedText(
+                text, Qt.ElideMiddle, max(65, self.directory.width() - 4)
+            )
+        )
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "directory"):
+            self.sidebar.setFixedWidth(166 if self.width() < 1050 else 194)
+            self.active_settings.setVisible(self.width() >= 950)
+            self.sources.picture.setVisible(self.width() >= 880)
+            self.results.set_compact(self.height() < 590)
+            QTimer.singleShot(0, self.update_folder)
+
+    def choose_output(self):
+        path = QFileDialog.getExistingDirectory(
+            self, "选择输出目录", str(self.output if self.output.exists() else self.output.parent)
+        )
+        if path:
+            self.output = Path(path)
+            self.update_folder()
+
+    def remember_changed(self, enabled):
+        if not enabled:
+            try:
+                self.profile.unlink(missing_ok=True)
+            except OSError as exc:
+                QMessageBox.warning(self, "无法清除公司资料", str(exc))
+
+    def sources_changed(self):
+        count = len(self.sources.files)
+        self.run_button.setEnabled(bool(count))
+        self.run_button.setText(f"检查并导出  ({count})" if count > 1 else "检查并导出")
+        self.subtitle.setText(
+            "本批次所有文件使用同一份抬头资料。不同客户请分批导出。"
+            if count > 1
+            else "添加图纸并填写抬头信息，导出时自动检查版本、尺寸与数量。"
+        )
+        QTimer.singleShot(0, self.update_folder)
+
+    def dragEnterEvent(self, event):
+        if not self.jobs.active and event.mimeData().hasUrls():
+            event.acceptProposedAction()
+            self.show_page(0)
+            self.zone_over(True)
+
+    def dragLeaveEvent(self, event):
+        self.zone_over(False)
+
+    def zone_over(self, value):
+        drop = self.sources.zone
+        drop.setProperty("over", value)
+        drop.style().unpolish(drop)
+        drop.style().polish(drop)
+
+    def dropEvent(self, event):
+        self.zone_over(False)
+        if not self.jobs.active:
+            self.sources.add_paths([url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()])
+            event.acceptProposedAction()
+
+    def start(self):
+        if self.jobs.active or not self.sources.files:
+            return
+        try:
+            project = self.settings.project(self.details)
+        except ValueError as exc:
+            self.show_page(0 if "标志" in str(exc) else 2)
+            QMessageBox.warning(self, "请检查填写内容", str(exc))
+            return
+        try:
+            self.output.mkdir(exist_ok=True, parents=True)
+        except OSError as exc:
+            QMessageBox.warning(self, "无法使用这个输出目录", f"请点击「更改」选择可写入的位置。\n{exc}")
+            return
+        if self.details.remember.isChecked():
+            try:
+                save_profile(self.profile, project)
+            except OSError as exc:
+                QMessageBox.warning(self, "无法记住公司资料", f"仍可本次使用。{exc}")
+        self.finished = []
+        self.set_busy(True)
+        self.scroll.verticalScrollBar().setValue(0)
+        for i in range(len(self.sources.files)):
+            self.sources.status(i, "排队中")
+        self.jobs.start(self.sources.files, self.output, project)
+
+    def set_busy(self, state):
+        self.sources.lock(state)
+        self.details.setEnabled(not state)
+        self.options.setEnabled(not state)
+        for item in self.nav[1:]:
+            item.setEnabled(not state)
+        for widget in (self.run_button, self.output_panel):
+            widget.setVisible(not state)
+        for widget in (self.running, self.cancel_button):
+            widget.setVisible(state)
+        if state:
+            self.elapsed.start()
+        else:
+            self.elapsed.stop()
+            QTimer.singleShot(0, self.update_folder)
+
+    def started(self, i):
+        self.started_at = time.monotonic()
+        self.sources.status(i, "检查中", GREEN)
+        self.stage_changed("准备处理")
+
+    def stage_changed(self, value):
+        self.message = value
+        self.tick()
+
+    def tick(self):
+        elapsed = int(time.monotonic() - self.started_at)
+        caption = f"{self.jobs.index + 1} / {len(self.sources.files)}     {self.message}     ·     {elapsed} 秒"
+        self.progress_text.setText(caption)
+
+    def file_done(self, index, outcome):
+        path = self.sources.files[index]
+        title = path.name if path else DEMO_NAME
+        if isinstance(outcome, str):
+            self.sources.status(index, "未完成", "#B63B31")
+        else:
+            self.sources.status(index, "已导出", GREEN)
+        self.finished.append((title, outcome))
+
+    def batch_done(self, cancelled):
+        self.set_busy(False)
+        errors = sum(isinstance(v, str) for _, v in self.finished)
+        warnings = []
+        if cancelled:
+            warnings.append("已停止，已完成的文件仍然保留。")
+            for i in range(len(self.finished), len(self.sources.files)):
+                self.sources.status(i, "已停止")
+        if errors:
+            warnings.append(f"{errors} 个文件未导出，请在上方文件列表中选择失败项查看原因。")
+        self.results.set_results(self.finished, "  ".join(warnings))
+        if self.finished:
+            self.show_page(1)
+        elif cancelled:
+            self.subtitle.setText("已停止本次导出，可修改资料后重试。")
+
+    def cancel(self):
+        if (
+            self.jobs.active
+            and QMessageBox.question(
+                self,
+                "停止本次导出",
+                "停止当前文件并跳过后续文件？已完成的文件会保留。",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        ):
+            self.jobs.cancel()
+
+    def closeEvent(self, event):
+        if self.jobs.active:
+            self.cancel()
+        if self.jobs.active:
+            event.ignore()
+        else:
+            event.accept()
+
+
+def make_app(argv=None):
+    app = QApplication(argv if argv is not None else [])
+    app.setApplicationName("CAD-Export")
+    app.setOrganizationName("light675")
+    app.setApplicationDisplayName(APP_TITLE)
+    app.translator = QTranslator(app)
+    if app.translator.load("qtbase_zh_CN", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(app.translator)
+    app.setStyle("Fusion")
+    app.setStyleSheet(STYLE)
+    app.setWindowIcon(app_icon())
+    return app
+
+
+def self_test(app, args):
+    """在全新的目录中走完界面、子进程和工作簿流程。拒绝覆盖已有目录或读取已存资料。"""
+    if not args:
+        return 2
+    root = Path(args[0]).absolute()
+    try:
+        root.mkdir(parents=True, exist_ok=False)
+    except OSError:
+        return 2
+    window = Window(root / "导出结果", root / "company.json", load_company=False)
+    window.setAttribute(Qt.WA_DontShowOnScreen)
+    window.show()
+    if args[1:]:
+        window.sources.append([Path(p).absolute() for p in args[1:]])
+    else:
+        window.sources.sample.click()
+        window.details.edits["company"].setText("示例定制家居")
+        window.details.edits["project"].setText("客厅柜")
+        window.details.edits["customer"].setText("样例客户")
+        window.settings.prices["平方"].setText("108.25")
+        logo = root / "示例标志.png"
+        if not brand(180).save(str(logo)):
+            return 2
+        window.details.set_logo(str(logo))
+
+    def completed(cancelled):
+        try:
+            report = []
+            for name, result in window.finished:
+                if isinstance(result, str):
+                    report.append({"file": name, "error": result})
+                else:
+                    book = Path(result.folder) / result.workbook
+                    report.append({"file": name, "book": str(book.relative_to(root)), **result.counts})
+            (root / "report.json").write_text(
+                json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            ok = (
+                not cancelled
+                and len(report) == len(window.sources.files)
+                and all("book" in item and (root / item["book"]).is_file() for item in report)
+            )
+            if not args[1:]:
+                ok = (
+                    ok
+                    and report[0]["total"] == 8
+                    and report[0]["high"] == 1
+                    and report[0]["pending"] == 5
+                    and report[0].get("subtotal_cents") == 17937
+                    and window.pages.currentIndex() == 1
+                    and window.results.model.rowCount() == 5
+                )
+            app.exit(0 if ok else 1)
+        except Exception:
+            app.exit(2)
+
+    # batch_done 已经先连接，因此同时验证结果页能接收完成的批次。
+    window.jobs.finished.connect(completed)
+    QTimer.singleShot(0, window.run_button.click)
+    return app.exec()
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    app = make_app()
+    if args[:1] == ["--self-test"]:
+        return self_test(app, args[1:])
+    window = Window()
+    window.show()
+    if args:
+        QTimer.singleShot(0, lambda: window.sources.add_paths(args))
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

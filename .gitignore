@@ -31,3 +31,16 @@ venv/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# 桌面应用构建产物及配置
+build/
+dist/
+*.exe
+*.zip
+*.spec
+*.ico
+company.json
+!docs/desktop-workbench.png
+!docs/desktop-review.png
+!docs/desktop-quote.png
+!docs/desktop-overview.png

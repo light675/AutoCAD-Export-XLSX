@@ -27,6 +27,7 @@ from cutlist_parser import (
     NON_PART_CODE_RE,
     PART_CODE_RE,
     code_key,
+    dimension_pair,
     normalize_text,
     parse_block_cutlist,
     parse_flags,
@@ -526,6 +527,7 @@ class ExportTables:
     materials: list[dict] = field(default_factory=list)
     references: list[dict] = field(default_factory=list)
     texts: list[dict] = field(default_factory=list)
+    pairs: list[dict] = field(default_factory=list)
 
     @property
     def outside(self):
@@ -591,16 +593,37 @@ def collect_cuts(drawing: Drawing, frames: list[FrameInfo], tables: ExportTables
             if frame:
                 shorthand += block.count("隼")
             items, missed = parse_block_cutlist(block, fallback)
+            missed_origins = defaultdict(list)
+            if missed:
+                for text in reversed(stack):
+                    missed_origins[text.text.strip()].append(text)
             for line in missed:
+                origin = missed_origins[line].pop() if missed_origins[line] else anchor
+                pair = dimension_pair(line)
+                if pair:
+                    tables.pairs.append(
+                        {
+                            **pair,
+                            "原始标注": line,
+                            "布局": drawing.layout,
+                            "图层": origin.layer,
+                            "图框ID": frame.frame_id if frame else "",
+                            "文字Handle": origin.handle,
+                            "X": fmt_num(origin.x),
+                            "Y": fmt_num(origin.y),
+                        }
+                    )
                 add_issue(
                     tables.issues,
-                    "中-疑似漏解析",
-                    "含乘号未识别",
-                    "核对长、宽、厚和数量。未将本行计入报价。",
+                    "中-二项尺寸" if pair else "中-疑似漏解析",
+                    pair["类别"] if pair else "含乘号未识别",
+                    pair["处理建议"] + "见「二项尺寸核对」，未计价。"
+                    if pair
+                    else "核对长、宽、厚和数量。未将本行计入报价。",
                     layout=drawing.layout,
-                    handle=frame.shape.handle if frame else anchor.handle,
+                    handle=frame.shape.handle if frame else origin.handle,
                     obj=frame.frame_id if frame else "框外",
-                    point=(anchor.x, anchor.y),
+                    point=(origin.x, origin.y),
                     raw=line,
                 )
             for item in items:
@@ -1095,7 +1118,31 @@ REPORTS = [
     ("materials", "材料表", MATERIAL_COLUMNS),
     ("references", "设备尺寸参考", REFERENCE_COLUMNS),
     ("texts", "图纸文字", TEXT_COLUMNS),
+    (
+        "pairs",
+        "二项尺寸核对",
+        [
+            "类别",
+            "尺寸一(mm)",
+            "尺寸二(mm)",
+            "标注数量",
+            "处理建议",
+            "原始标注",
+            "图框ID",
+            "布局",
+            "图层",
+            "文字Handle",
+            "X",
+            "Y",
+        ],
+    ),
 ]
+
+
+def numbered_reports():
+    """10 已分配给原生表，扩展清单从 11 起编号。"""
+    for number, (key, title, columns) in enumerate(REPORTS, 1):
+        yield number if number < 10 else number + 1, key, title, columns
 
 
 def csv_value(val):
@@ -1116,6 +1163,57 @@ def write_csv(path: Path, headers: list[str], rows: Iterable[dict]) -> int:
     return count
 
 
+def analyze_dxf(
+    dxf_path: Path,
+    *,
+    frame_layers=FRAME_LAYERS,
+    part_layers=PROCESS_LAYERS,
+    layouts=(),
+    drawing_unit="mm",
+    progress=None,
+) -> ExportTables:
+    print(f"\n正在读取 {dxf_path.name}", flush=True)
+    if progress:
+        progress("读取 DXF 文件")
+    doc, mode = read_dxf_safely(dxf_path)
+    print(f"  DXF {doc.dxfversion}，读取模式 {mode}")
+    wanted = {n.casefold() for n in layouts or ()}
+    selected = [s for s in doc.layouts if not wanted or s.name.casefold() in wanted]
+    if wanted - {s.name.casefold() for s in selected}:
+        raise ValueError("布局不存在。可选布局为 " + "、".join(doc.layout_names()))
+    selected.sort(key=lambda s: s.name.casefold() != "model")
+    drawings = []
+    for index, layout in enumerate(selected, 1):
+        if progress:
+            progress(f"扫描布局 {index}/{len(selected)} · {layout.name}")
+        drawings.append(scan_layout(layout, frame_layers, part_layers, drawing_unit))
+    if progress:
+        progress("整理板件、材料与版本")
+    tables = build_tables(drawings)
+    if mode == "recover":
+        add_issue(
+            tables.issues,
+            "中-源图修复",
+            "图纸以恢复模式读入",
+            "源文件存在结构异常。请对照原图检查是否缺失图框、文字或表格。",
+        )
+    return tables
+
+
+def write_reports_csv(dxf_path: Path, tables: ExportTables, base: Path, *, skip_empty=False):
+    base.mkdir(parents=True, exist_ok=True)
+    for i, key, title, columns in numbered_reports():
+        rows = getattr(tables, key)
+        if rows or (not skip_empty and i <= 5):
+            count = write_csv(base / f"{dxf_path.stem}_{i}_{title}.csv", columns, rows)
+            print(f"  [{i}] {title} {count} 行")
+    for i, table in enumerate(tables.native_tables, 1):
+        path = base / f"{dxf_path.stem}_10_原生表_{i:02d}.csv"
+        with path.open("w", encoding="utf-8-sig", newline="") as f:
+            csv.writer(f).writerows([csv_value(value) for value in row] for row in table.rows)
+        print(f"  [10] 原生表 {i:02d}  {len(table.rows)} 行")
+
+
 def process_dxf(
     dxf_path: Path,
     output_dir: Path | None = None,
@@ -1126,28 +1224,10 @@ def process_dxf(
     skip_empty=False,
     drawing_unit="mm",
 ) -> ExportTables:
-    print(f"\n正在读取 {dxf_path.name}", flush=True)
-    doc, mode = read_dxf_safely(dxf_path)
-    print(f"  DXF {doc.dxfversion}，读取模式 {mode}")
-    wanted = {n.casefold() for n in layouts or ()}
-    selected = [s for s in doc.layouts if not wanted or s.name.casefold() in wanted]
-    if wanted - {s.name.casefold() for s in selected}:
-        raise ValueError("布局不存在。可选布局为 " + "、".join(doc.layout_names()))
-    selected.sort(key=lambda s: s.name.casefold() != "model")
-    drawings = [scan_layout(layout, frame_layers, part_layers, drawing_unit) for layout in selected]
-    tables = build_tables(drawings)
-    base = output_dir or dxf_path.parent
-    base.mkdir(parents=True, exist_ok=True)
-    for i, (key, title, columns) in enumerate(REPORTS, 1):
-        rows = getattr(tables, key)
-        if rows or (not skip_empty and i <= 5):
-            count = write_csv(base / f"{dxf_path.stem}_{i}_{title}.csv", columns, rows)
-            print(f"  [{i}] {title} {count} 行")
-    for i, table in enumerate(tables.native_tables, 1):
-        path = base / f"{dxf_path.stem}_10_原生表_{i:02d}.csv"
-        with path.open("w", encoding="utf-8-sig", newline="") as f:
-            csv.writer(f).writerows([csv_value(value) for value in row] for row in table.rows)
-        print(f"  [10] 原生表 {i:02d}  {len(table.rows)} 行")
+    tables = analyze_dxf(
+        dxf_path, frame_layers=frame_layers, part_layers=part_layers, layouts=layouts, drawing_unit=drawing_unit
+    )
+    write_reports_csv(dxf_path, tables, output_dir or dxf_path.parent, skip_empty=skip_empty)
     return tables
 
 

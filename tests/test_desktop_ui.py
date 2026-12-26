@@ -1,0 +1,178 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
+"""可选 Qt 集成测试，验证交互、进程取消、错误隔离和资料保存。"""
+
+import os
+import sys
+import time
+import unittest
+from importlib.util import find_spec
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+if sys.platform != "win32":
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+@unittest.skipUnless(find_spec("PySide6"), "桌面版测试需要安装 requirements-desktop.txt")
+class WindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from desktop_app import QApplication, make_app
+
+        cls.app = QApplication.instance() or make_app()
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def setUp(self):
+        from desktop_app import Qt, Window
+
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.output = self.root / "输出文件"
+        self.profile = self.root / "profile" / "company.json"
+        self.w = Window(self.output, self.profile)
+        self.w.setAttribute(Qt.WA_DontShowOnScreen)
+        self.w.resize(920, 640)
+        self.w.show()
+        self.app.processEvents()
+        self.addCleanup(self.w.close)
+        self.addCleanup(self.w.jobs.cancel)
+
+    def wait_until_done(self):
+        from PySide6.QtTest import QTest
+
+        deadline = time.monotonic() + 65
+        while self.w.jobs.active and time.monotonic() < deadline:
+            QTest.qWait(30)
+        self.assertFalse(self.w.jobs.active, "子进程未如期结束")
+        self.app.processEvents()
+        self.assertFalse(list(self.output.glob(".cad-work-*")))
+
+    def test_sample_review_and_forget(self):
+        from desktop_app import Qt, Window
+
+        w = self.w
+        self.assertFalse(w.run_button.isEnabled())
+        w.sources.sample.click()
+        w.details.edits["company"].setText("示例家居")
+        w.details.edits["customer"].setText("客户甲")
+        w.details.remember.setChecked(True)
+        w.run_button.click()
+        self.assertFalse(w.details.isEnabled())
+        self.wait_until_done()
+        self.assertEqual(len(w.finished), 1)
+        self.assertNotIsInstance(w.finished[0][1], str)
+        self.assertEqual(w.pages.currentIndex(), 1)
+        self.assertEqual(len(list(self.output.rglob("*.xlsx"))), 1)
+        panel = w.results
+        self.assertIn("3 行待填价", panel.quote_status.text())
+        w.resize(800, 460)
+        self.app.processEvents()
+        self.assertTrue(panel.compact)
+        self.assertEqual(panel.table.horizontalScrollBar().maximum(), 0)
+        panel.filter.setCurrentIndex(1)
+        self.assertEqual(panel.model.rowCount(), 1)
+        self.assertEqual(panel.model.columnCount(), 4)
+        self.assertIn("B03", panel.detail.toPlainText())
+        self.assertTrue(panel.related.isVisible())
+        panel.related.click()
+        self.assertTrue(panel.data.isChecked())
+        self.assertEqual(panel.model.rowCount(), 2)
+        self.assertIn("规格", panel.detail.toPlainText())
+        panel.issues.click()
+        self.assertEqual(panel.model.rowCount(), 1)
+        self.assertEqual(panel.filter.currentIndex(), 1)
+        panel.filter.setCurrentIndex(0)
+        panel.search.setText("复尺")
+        self.assertEqual(panel.model.rowCount(), 1)
+        panel.search.setText("肯定不匹配")
+        self.assertEqual(panel.model.rowCount(), 0)
+        self.assertFalse(panel.copy_button.isEnabled())
+        self.assertFalse(panel.related.isVisible())
+        panel.back_button.click()
+        self.assertEqual(w.pages.currentIndex(), 0)
+        self.assertTrue(w.details.isEnabled())
+        self.assertTrue(self.profile.exists())
+        self.assertNotIn("客户甲", self.profile.read_text(encoding="utf-8"))
+        w.details.clear_customer.click()
+        self.assertEqual(w.details.edits["customer"].text(), "")
+        self.assertEqual(w.details.edits["company"].text(), "示例家居")
+        second = Window(self.output, self.profile)
+        second.setAttribute(Qt.WA_DontShowOnScreen)
+        self.addCleanup(second.close)
+        self.assertEqual(second.details.edits["company"].text(), "示例家居")
+        self.assertEqual(second.details.edits["customer"].text(), "")
+        second.details.remember.setChecked(False)
+        self.assertFalse(self.profile.exists())
+
+    def test_cancel_keeps_completed_previous_file_and_allows_retry(self):
+        w = self.w
+        w.sources.sample.click()
+        self.output.mkdir()
+        existing = self.output / "已有工作簿.xlsx"
+        existing.write_bytes(b"keep")
+        w.run_button.click()
+        self.assertTrue(w.jobs.active)
+        w.jobs.cancel()
+        self.wait_until_done()
+        self.assertIsNone(w.jobs.process)
+        self.assertIsNone(w.jobs.connection)
+        self.assertEqual(list(self.output.iterdir()), [existing])
+        self.assertEqual(existing.read_bytes(), b"keep")
+        self.assertTrue(w.run_button.isEnabled())
+        self.assertFalse(self.profile.exists())
+        self.assertIn("停止", w.subtitle.text())
+        w.run_button.click()
+        self.wait_until_done()
+        self.assertEqual(len(list(self.output.rglob("*.xlsx"))), 2)
+        self.assertEqual(existing.read_bytes(), b"keep")
+
+    def test_batch_isolates_failure_and_reloads_file_results(self):
+        w = self.w
+        bad = self.root / "只有表头.csv"
+        good = self.root / "清单.csv"
+        bad.write_text("名称,规格", encoding="utf-8")
+        good.write_text("编号,名称,规格,数量,单价\n0001,板件,1200*500*18,2,0", encoding="utf-8")
+        w.sources.add_paths([bad, good, good])
+        self.assertEqual(len(w.sources.files), 2)
+        w.run_button.click()
+        self.wait_until_done()
+        self.assertEqual(len(w.finished), 2)
+        self.assertIn("只有表头", w.finished[0][1])
+        self.assertEqual(w.finished[1][1].counts["included"], 1)
+        self.assertEqual(len(list(self.output.iterdir())), 1)
+        self.assertEqual(w.results.selector.currentIndex(), 1)
+        self.assertTrue(w.results.book.isEnabled())
+        self.assertIn("未发现", w.results.detail.toPlainText())
+        self.assertIn("¥0.00", w.results.quote_status.text())
+        w.results.selector.setCurrentIndex(0)
+        self.assertIn("表头", w.results.failure_message.text())
+        self.assertFalse(w.results.book.isEnabled())
+        w.results.selector.setCurrentIndex(1)
+        self.assertTrue(w.results.book.isEnabled())
+
+    def test_settings_validation(self):
+        w = self.w
+        s = w.settings
+        s.stock.setChecked(True)
+        with self.assertRaisesRegex(ValueError, "长度"):
+            s.project(w.details)
+        s.length.setText("2440")
+        s.width.setText("1220")
+        s.prices["米"].setText("-1")
+        with self.assertRaisesRegex(ValueError, "单价"):
+            s.project(w.details)
+        s.prices["米"].setText("0")
+        s.prices["平方"].setText("108.25")
+        s.frames.setText("FRAME, 图框，工程图框")
+        s.layouts.setText("Model；Layout1")
+        project = s.project(w.details)
+        self.assertEqual(project.sheet_size, (2440, 1220))
+        self.assertEqual(project.prices, {"米": 0, "平方": 108.25})
+        self.assertEqual(project.frame_layers, ("FRAME", "图框", "工程图框"))
+        self.assertEqual(project.layouts, ("Model", "Layout1"))
+        s.reset_button.click()
+        self.assertIsNone(s.project(w.details).sheet_size)
+        self.assertEqual(s.project(w.details).prices, {})

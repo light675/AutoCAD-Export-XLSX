@@ -99,12 +99,12 @@ def export_one(path: Path, args, mode: str):
     if ext != ".dxf" or mode == "xlsx":
         raise ValueError("此命令需要下料 CSV" if mode == "xlsx" else "此命令需要 DXF 图纸")
     from dxf_reader import FRAME_LAYERS, PROCESS_LAYERS
-    from export_factory_csv import REPORTS, process_dxf
+    from export_factory_csv import numbered_reports, process_dxf
 
     destination = unused(out / f"{path.stem}_导出", folder=True)
     if mode == "all":
         csv_dir = destination / "CSV"
-    elif any((out / f"{path.stem}_{i}_{title}.csv").exists() for i, (_, title, _) in enumerate(REPORTS, 1)):
+    elif any((out / f"{path.stem}_{i}_{title}.csv").exists() for i, _, title, _ in numbered_reports()):
         csv_dir = destination
     else:
         csv_dir = out
