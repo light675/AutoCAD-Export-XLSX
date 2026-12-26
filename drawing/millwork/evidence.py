@@ -50,6 +50,22 @@ class Review:
     def by_code(self):
         return {n.code: n for n in self.notes}
 
+    def summary(self, audit: Audit):
+        by_code = self.by_code()
+        conflict = [
+            r.code
+            for r in audit.items
+            if by_code[r.code].conclusion == "一致"
+            and r.fields
+            or by_code[r.code].conclusion == "差异"
+            and not r.fields
+        ]
+        return {
+            "AI意见": len(self.notes),
+            "AI待核": sum(n.conclusion != "一致" for n in self.notes),
+            "结论冲突": len(conflict),
+        }
+
 
 def validate_review(audit: Audit, identifier, model, notes) -> Review:
     """检查每个板号都有明确意见。错误和差异保持独立，即使 AI 判断相反也不会被覆盖。"""
@@ -105,6 +121,52 @@ def evidence(audit: Audit, offset=0, limit=25, *, differences_only=False):
         "errors": audit.errors[:40],
         "error_count": len(audit.errors),
     }
+
+
+def measurements_for_review(audit: Audit) -> dict[str, str]:
+    """提取程序实测的一对数字或差异依据，单列供人工检查模型推断。"""
+    from .solids import _at_positions
+
+    def spec(m):
+        if not m:
+            return "缺失或不唯一"
+        return (
+            m.name
+            + " "
+            + " × ".join(f"{q:.3f}".rstrip("0").rstrip(".") for q in m.size)
+            + f" mm，{m.quantity} 件"
+        )
+
+    def vector(v):
+        return " / ".join(f"{n:.3f}".rstrip("0").rstrip(".") for n in v)
+
+    before, after = [s.model.groups() if s.model else {} for s in (audit.formulas, audit.measurements)]
+    out = {}
+    for r in audit.items:
+        left = before.get(r.code, [])
+        right = after.get(r.code, [])
+        if r.fields:
+            summary = ["、".join(r.fields), f"DXF    {spec(r.left)}", f"DWG    {spec(r.right)}"]
+        else:
+            summary = [spec(r.right)]
+        if left or right:
+            summary.append(f"柜体实体 {len(left)} → {len(right)} 件")
+        if r.fields:
+            for a, b in _at_positions(left, right, TOLERANCE):
+                extra = []
+                for field, title in (("center", "中心"), ("size", "三轴")):
+                    old, new = getattr(a, field), getattr(b, field)
+                    if any(abs(x - y) > TOLERANCE + 1e-8 for x, y in zip(old, new)):
+                        extra.append(f"{title} {vector(old)} → {vector(new)}")
+                if a.hinge != b.hinge:
+                    name = {"left": "左", "right": "右", "-": "无"}
+                    extra.append("铰链 " + name[a.hinge] + " → " + name[b.hinge])
+                if extra:
+                    summary.append(f"实例 #{a.handle} → #{b.handle}")
+                    summary.extend(extra)
+                    break
+        out[r.code] = "\n".join(summary)
+    return out
 
 
 def piece_evidence(audit: Audit, code: str, offset=0, limit=20):

@@ -160,5 +160,6 @@ def register(server, expose, workspace: Workspace):
             *pair,
             workspace.outputs(create=True),
             review={"audit_id": audit_id, "model": model, "notes": notes},
+            include_project=job.startswith("全屋出图_"),
         )
         return reply.summary()

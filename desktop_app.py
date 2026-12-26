@@ -577,6 +577,8 @@ class Window(QMainWindow):
                 event.ignore()
                 return
             self.correction.remote.stop()
+        if self.wood:
+            self.wood.ai_review.client.stop()
         if self.naming:
             self.naming.stop()
         if self.cabinet:

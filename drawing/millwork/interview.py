@@ -30,7 +30,7 @@ _MEASURE = re.compile(
 )
 _ID = re.compile(r"(?<![a-z0-9_-])[a-z][a-z0-9_-]{0,14}(?![a-z0-9_-])", re.I)
 _UNCERTAIN = re.compile(
-    r"暂[定按]|左右|大概|约为?|不确定|方案一|可能|估计|待定|还没|未复尺|未确认|待[复确]|不要|改成|改为|原来|取消|[?？~～]|[0-9]\s*[-至]\s*[0-9]"
+    r"暂[定按]|左右|大概|约为?|不确定|方案一|可能|估计|上下|待定|还没|未复尺|未确认|待[复确]|不要|改成|改为|原来|取消|[?？~～]|[0-9]\s*[-至]\s*[0-9]"
 )
 _FIELDS = {s.key: {f.key: f for f in s.fields} for s in SECTIONS}
 _HEADS = {
@@ -138,7 +138,20 @@ def _lines(raw):
     return lines
 
 
-def _supported(f: Field, raw, line):
+def _numeric_label(section, prefix):
+    """找紧挨数字的最长标记，避免把背板厚认成板厚、底高认成柜高。"""
+    prefix = re.sub(r"\s*(?:为|是|[:=])?\s*$", "", prefix[-32:])
+    candidates = [
+        (len(label), f.key)
+        for f in INDEX[section].fields
+        if f.kind in {"mm", "count"}
+        for label in (f.title, *_ALIASES.get(f.key, ()))
+        if prefix.endswith(label)
+    ]
+    return max(candidates)[1] if candidates else ""
+
+
+def _supported(section, f: Field, raw, line):
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 500:
         raise ValueError
     raw = unicodedata.normalize("NFKC", raw.strip())
@@ -150,6 +163,7 @@ def _supported(f: Field, raw, line):
         # 只接受原话的完整数值及原单位，不允许把 1.8 米截为 1.8 或把 1580 截为 580。
         normalized = re.sub(r"\s+", "", raw).lower()
         possible = set()
+        matching = False
         for m in _MEASURE.finditer(line):
             token = re.sub(r"\s+", "", m[0]).lower()
             # 模型有时只给出数值。出现唯一对应单位时按原话换算，遇到歧义一律放弃。
@@ -166,8 +180,10 @@ def _supported(f: Field, raw, line):
                 continue
             if f.kind == "mm" and re.match(r"^(?:扇|个|格|张|件|块|层)", tail):
                 continue
+            label = _numeric_label(section, line[: m.start()])
+            matching |= not label or label == f.key
             possible.add(_read(f, token))
-        if len(possible) != 1:
+        if len(possible) != 1 or not matching:
             raise ValueError
         return possible.pop()
     if f.kind == "id":
@@ -196,6 +212,7 @@ def validate(raw, response, *, unparsed=(), source="离线"):
         raise ProviderError(f"请按要求返回 items 数组且不超过 {MAX_ITEMS} 条。")
     groups = {}
     rejected = 0
+    covered = set()
     for item in response["items"]:
         try:
             if not isinstance(item, dict) or item.keys() != {"section", "row", "field", "value", "line"}:
@@ -212,12 +229,16 @@ def validate(raw, response, *, unparsed=(), source="离线"):
                 raise ValueError
             f = _FIELDS[section][key]
             line = lines[n - 1]
-            value = _supported(f, item["value"], line)
+            value = _supported(section, f, item["value"], line)
             caution = "原话含不确定或更改表述" if _UNCERTAIN.search(line) else ""
             if key == "measurement" and value == "复尺":
                 caution = "须人工确认已复尺"
             fact = Fact(section, row, key, value, n, line, caution, source)
-            groups.setdefault(fact.key, {}).setdefault(value, fact)
+            variants = groups.setdefault(fact.key, {})
+            # 即使先前有相同的肯定表述，后续出现疑问也保留待核标记。
+            if value not in variants or caution:
+                variants[value] = fact
+            covered.add(n)
         except (ValueError, KeyError, TypeError):
             rejected += 1
     result = []
@@ -227,7 +248,32 @@ def validate(raw, response, *, unparsed=(), source="离线"):
             result.append(replace(fact, caution="同一字段有多个值") if len(variants) > 1 else fact)
     order = list(INDEX)
     result.sort(key=lambda f: (order.index(f.section), f.row, INDEX[f.section].names().index(f.field)))
-    return Notes(tuple(result), rejected, tuple(unparsed))
+    gaps = list(unparsed)
+    if source == "AI":
+        for n, original in enumerate(lines, 1):
+            if n not in covered:
+                gaps.append(f"第 {n} 行未提取  {original}")
+                continue
+            # 没有显式属性名的自由文本仍需人工核对，不能据此承诺原话已完整覆盖。
+            line = unicodedata.normalize("NFKC", original)
+            sections = {f.section for f in result if f.line == n}
+            for m in _MEASURE.finditer(line):
+                for section in sorted(sections):
+                    key = _numeric_label(section, line[: m.start()])
+                    if not key:
+                        continue
+                    try:
+                        value = _read(_FIELDS[section][key], m[0])
+                    except ValueError:
+                        value = None
+                    if not any(
+                        f.section == section and f.field == key and f.line == n and f.value == value
+                        for f in result
+                    ):
+                        label = _FIELDS[section][key].title
+                        gaps.append(f"第 {n} 行  请核对{label} {m[0]}    {original[:100]}")
+                    break
+    return Notes(tuple(result), rejected, tuple(gaps))
 
 
 def _item(section, row, key, raw, n):
@@ -245,6 +291,9 @@ def _labelled(section, phrase):
         return None
     width, field = max(candidates, key=lambda x: x[0])
     raw = re.sub(r"^\s*(?:为|是|[:=])?\s*", "", phrase[width:]).strip()
+    if field.kind in {"count", "mm"}:
+        # 只去除不确定词，保留原始数字和单位。原句仍触发待确认提示。
+        raw = re.sub(r"^(?:约为?|大概|暂定)\s*|\s*(?:左右|上下|[?？])$", "", raw)
     if field.kind == "count":
         raw = re.sub(r"\s*(?:扇|块|格|个|层)$", "", raw)
     return field.key, raw

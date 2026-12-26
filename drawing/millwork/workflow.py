@@ -304,7 +304,36 @@ def deliver(
     return _job(dest, phase, plan, audit=audit)
 
 
-def review_pair(dxf, dwg, output, *, review=None):
+def _context(folder, audit):
+    """仅当成品记录、图纸和需求指纹仍一致时才附上原项目资料。"""
+    folder = Path(folder)
+    try:
+        receipt = _plain(folder / "出图记录.json")
+        brief = _plain(folder / BRIEF)
+        if folder.is_symlink() or folder.is_junction() or receipt.stat().st_size > 196608:
+            return None
+        if any(p.stat().st_nlink != 1 for p in (receipt, brief)):
+            return None
+        record = json.loads(receipt.read_text(encoding="utf-8"))
+        if (
+            not isinstance(record, dict)
+            or record.get("dxf_id") != audit.dxf_id
+            or record.get("dwg_id") != audit.dwg_id
+            or not isinstance(record.get("files"), dict)
+            or record["files"].get(BRIEF) != _stamp(brief)
+        ):
+            return None
+        plan = plan_house(load_form(brief))
+        if not plan.brief.ready or record.get("brief_id") != plan.brief.digest:
+            return None
+        if not compare(plan.expected(), audit.formulas).matches:
+            return None
+        return plan
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def review_pair(dxf, dwg, output, *, review=None, include_project=False):
     """可对人工另存后的一对文件重新核验，错误和差异仍作为真实输出保留。"""
     audit = inspect_pair(Path(dxf), Path(dwg))
     if review is not None:
@@ -313,8 +342,17 @@ def review_pair(dxf, dwg, output, *, review=None):
         opinion = validate_review(audit, review["audit_id"], review["model"], review["notes"])
     else:
         opinion = None
+    plan = None
+    dxf, dwg = Path(dxf), Path(dwg)
+    if include_project and dxf.parent == dwg.parent and (dxf.name, dwg.name) == (DRAWING_DXF, DRAWING_DWG):
+        plan = _context(dxf.parent, audit)
     with stage(output, "成品复核") as (folder, dest):
-        Report(audit, review=opinion).save(folder)
+        Report(audit, plan=plan, review=opinion).save(folder)
         if opinion:
             _dump(folder / "AI复核意见.json", asdict(opinion))
-    return _job(dest, "已记录 AI 意见" if opinion else "已重新测量", None, audit=audit)
+        if (audit.dxf_id, audit.dwg_id) != tuple(_fingerprint(p).hex() for p in (dxf, dwg)):
+            raise ValueError("保存时图纸发生变化，请使用最新版本重新测量。")
+    job = _job(dest, "已记录 AI 意见" if opinion else "已重新测量", plan, audit=audit)
+    if opinion:
+        job.verification.update(opinion.summary(audit))
+    return job

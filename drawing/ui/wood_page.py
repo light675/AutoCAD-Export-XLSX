@@ -34,6 +34,7 @@ from drawing.millwork.workflow import BRIEF, RECEIPT, SAMPLE_PDF, deliver, make_
 from .offer_preview import Preview
 from .save_job import SaveJob
 from .wood_editor import BriefEditor
+from .wood_review import ReviewActions
 from .wood_sketch import WallSketch
 
 
@@ -170,6 +171,8 @@ class WoodPage(QWidget):
         row = layout()
         self.final_info = label("", "detail", wrap=True)
         row.addWidget(self.final_info, 1)
+        self.ai_review = ReviewActions(self)
+        row.addWidget(self.ai_review.control)
         row.addWidget(button("复测图纸", self.recheck, "flat", "compare"))
         row.addWidget(button("查看核验表", self.open_report, "", "sheet"))
         box.addLayout(row)
@@ -190,7 +193,10 @@ class WoodPage(QWidget):
             QMessageBox.information(self, "未能打开", "请确认文件仍在原位置并且已安装关联软件。")
 
     def open_report(self):
-        self.browse(self.product.folder / "03_交叉核验.xlsx")
+        if self.ai_review.product:
+            self.browse(self.ai_review.product.folder / "03_交叉核验与AI复核.xlsx")
+        else:
+            self.browse(self.product.folder / "03_交叉核验.xlsx")
 
     def interview(self):
         from .interview import Interview
@@ -224,6 +230,7 @@ class WoodPage(QWidget):
 
     def invalidate(self):
         self.dirty = True
+        self.ai_review.reset()
         self.plan = self.product = self.sample_dir = None
         self.preview.clear()
         self.final_view.clear()
@@ -399,6 +406,7 @@ class WoodPage(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, "校样无法预览", str(exc))
             return
+        self.ai_review.reset()
         self.sample_dir = folder
         self.product = None
         self.jump(2)
@@ -460,6 +468,7 @@ class WoodPage(QWidget):
         result = SaveJob(self, func, caption="核对确认码和试画版本…", steps=True).run()
         if result:
             self._clear_confirmation()
+            self.ai_review.reset()
             self.product = result
             self.report.setText(f"{result.phase}    /    {result.count} 件板件")
             q = result.verification

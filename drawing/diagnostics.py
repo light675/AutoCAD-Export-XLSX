@@ -201,6 +201,63 @@ def compare_test(samples, root, window, app):
     return {"differences": len(diff.changed)}
 
 
+def millwork_test(samples, root, window, app):
+    from .millwork.form import load_form
+    from .millwork.inspection import read_formulas
+    from .millwork.interview import local_notes
+    from .millwork.plan import plan_house
+    from .millwork.workflow import SAMPLE_DXF, SAMPLE_PDF, make_sample
+    from .ui.interview import Interview
+    from .ui.mcp_setup import Connection
+
+    # 便携包自检不需要 AutoCAD、网络或客户图纸，也不代替操作者确认试画。
+    window.show_page(7)
+    page = window.wood
+    payload = load_form(samples / examples.WOOD)
+    job = make_sample(payload, root, "C01", with_dwg=False)
+    require((job.folder / SAMPLE_PDF).is_file() and job.phase == "待确认", "缺少试画校样")
+    read = read_formulas(job.folder / SAMPLE_DXF)
+    require(not read.errors and read.model and len(read.model.solids) == 16, "三维试画回读错误")
+    page.restore(job.folder)
+    app.processEvents()
+    require(page.stack.currentIndex() == 2 and not page.next.isEnabled(), "试画未停在确认页")
+    notes = local_notes((samples / examples.NOTES).read_text(encoding="utf-8-sig"))
+    require(plan_house(notes.draft()).brief.ready, "离线沟通整理缺少字段")
+    draft = Interview(page, page.model_config)
+    draft.present(notes)
+    require(draft.apply.isEnabled(), "沟通记录不能带入表单")
+    draft.close()
+    connection = Connection(page, root)
+    require("--workspace" in connection.code.toPlainText(), "MCP 配置缺少工作区")
+    connection.close()
+    return {"proof_panels": job.count, "brief_fields": len(notes.facts), "full_delivery_approved": False}
+
+
+def correction_test(samples, root, window):
+    from .correction.index import file_hash
+    from .correction.plan import STYLE, create
+    from .correction.write import store_copy
+
+    original = samples / examples.CORRECTION
+    before = file_hash(original)
+    plan = create(original)
+    window.show_page(8)
+    page = window.correction
+    require(not page.ai.isEnabled(), "未选图纸时不应启用模型")
+    page.assign(original)
+    page.loaded(plan)
+    page.choose_styles()
+    try:
+        edits = {e.key: e.proposal for e in plan.edits if e.kind == STYLE}
+        require(len(edits) == len(page.selected) == 4, "分隔符勾选异常")
+        copy = store_copy(plan, edits, root)
+        require(file_hash(original) == before and file_hash(copy) != before, "原图或校订副本验证失败")
+        require(STYLE not in create(copy).summary(), "副本未规范分隔符")
+        return {"corrected_texts": len(edits), "source_unchanged": True}
+    finally:
+        page.dirty = False
+
+
 def run(app, owner, folder):
     from PySide6.QtCore import Qt
 
@@ -225,6 +282,8 @@ def run(app, owner, folder):
         report.update(cabinet_test(samples, root, window))
         report.update(trial_and_pricing_test(samples, root, window, app))
         app.processEvents()
+        report.update(millwork_test(samples, root, window, app))
+        report.update(correction_test(samples, root, window))
         report["routes"] = len(specification()["paths"])
         (root / "features.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         return 0

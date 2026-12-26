@@ -162,6 +162,8 @@ class Interview(QDialog):
         box.addWidget(self.counts)
         line = layout(gap=6)
         line.addWidget(button("修改原话", self.back, "flat", "back"))
+        self.gaps = button("查看遗漏", self.show_gaps, "flat")
+        line.addWidget(self.gaps)
         line.addWidget(button("勾选无提示项", lambda: self.select(True), "flat"))
         line.addWidget(button("清空勾选", lambda: self.select(False), "flat"))
         line.addStretch()
@@ -169,6 +171,28 @@ class Interview(QDialog):
         line.addWidget(self.apply)
         box.addLayout(line)
         return card
+
+    def show_gaps(self):
+        if not self.notes or not self.notes.unparsed:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("逐条核对遗漏")
+        dialog.resize(min(730, self.width()), min(480, self.height()))
+        box = layout(dialog, vertical=True, margin=16, gap=10)
+        box.addWidget(
+            label(
+                "以下内容可能没有带入草稿。请对照完整原话，必要时返回修改或在需求书里补填。",
+                "note",
+                wrap=True,
+            )
+        )
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        details.setPlainText("\n\n".join(self.notes.unparsed))
+        box.addWidget(details, 1)
+        box.addWidget(button("回到核对", dialog.accept, "primary"))
+        dialog.exec()
+        dialog.deleteLater()
 
     def source(self, *_):
         i = self.table.currentRow()
@@ -214,7 +238,9 @@ class Interview(QDialog):
         self.notice.setText(
             f"尺寸已换算成毫米。未通过原文或格式检查 {notes.rejected} 项，未识别片段 {len(notes.unparsed)} 处。请核对行号、分组和尺寸，特别留意遗漏。"
         )
-        self.notice.setToolTip("\n".join(notes.unparsed[:20]))
+        self.gaps.setVisible(bool(notes.unparsed))
+        self.gaps.setText(f"查看遗漏 ({len(notes.unparsed)})")
+        self.notice.setToolTip("\n".join(v[:100] for v in notes.unparsed[:12]))
         self.phase.setText("2   核对字段")
         self.stack.setCurrentIndex(1)
         self.source()

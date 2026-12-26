@@ -50,6 +50,113 @@ class WindowTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(list(self.output.glob(".cad-work-*")))
 
+    def test_wood_editing_clears_proof_and_confirmation(self):
+        from unittest.mock import patch
+
+        from PySide6.QtWidgets import QMessageBox
+
+        from drawing.millwork.fields import example
+        from drawing.millwork.plan import plan_house
+
+        self.w.show_page(7)
+        page = self.w.wood
+        self.addCleanup(setattr, page, "dirty", False)
+        self.assertFalse(page.steps[2].isEnabled())
+        page.demo.click()
+        page.plan = plan_house(example())
+        self.assertTrue(page.plan.brief.ready)
+        # 只验证界面状态，不触发真实出图。
+        page.sample_dir = self.root
+        page.jump(2)
+        self.assertFalse(page.next.isEnabled())
+        page.accept.setChecked(True)
+        page.reviewer.setText("样板测试")
+        self.assertFalse(page.next.isEnabled())
+        page.code.setText("12345678")
+        self.assertTrue(page.next.isEnabled())
+        page.jump(0)
+        page.editor.tabs["cabinets"].click()
+        page.editor.copy.click()
+        self.assertFalse(page.editor.record().get("id"))
+        self.assertIsNone(page.plan)
+        self.assertIsNone(page.sample_dir)
+        self.assertFalse(page.steps[2].isEnabled())
+        self.assertEqual(page.code.text(), "")
+        self.assertFalse(page.accept.isChecked())
+        self.assertTrue(page.dirty)
+        self.assertEqual(len(page.editor.payload()["cabinets"]), 3)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            page.editor.remove.click()
+        self.assertEqual(len(page.editor.payload()["cabinets"]), 3)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            page.editor.remove.click()
+        self.assertEqual(len(page.editor.payload()["cabinets"]), 2)
+        self.assertTrue(plan_house(page.editor.payload()).brief.ready)
+
+    def test_interview_requires_review_and_model_permission(self):
+        from drawing.ai_transport import Config
+        from drawing.millwork.interview import validate
+        from drawing.millwork.plan import plan_house
+        from drawing.ui.interview import Interview
+        from drawing.ui.model_request import ModelRequest
+
+        cfg = Config("http://127.0.0.1:8080/v1", "样板模型", api_key="sample")
+        form = Interview(self.w, cfg)
+        self.addCleanup(form.close)
+        self.assertFalse(form.model.isEnabled())
+        form.insert_sample()
+        self.assertTrue(form.offline.isEnabled())
+        form.local()
+        self.assertEqual(form.table.rowCount(), 60)
+        self.assertTrue(plan_house(form.payload).brief.ready)
+        self.assertTrue(form.gaps.isHidden())
+        form.select(False)
+        self.assertFalse(form.apply.isEnabled())
+        notes = validate(
+            "宽1580，高2600",
+            {"items": [dict(section="cabinets", field="width", value="1580", line=1, row=1)]},
+            source="AI",
+        )
+        form.present(notes)
+        self.assertFalse(form.gaps.isHidden())
+        self.assertFalse(form.apply.isEnabled())
+        form.select(True)
+        self.assertEqual(form.payload["cabinets"], [{"width": 1580}])
+        model = ModelRequest(self.w, cfg, "测试", "样板", "宽1580")
+        self.addCleanup(model.close)
+        self.assertFalse(model.send.isEnabled())
+        model.yes.setChecked(True)
+        self.assertTrue(model.send.isEnabled())
+        model.endpoint.setText("http://127.0.0.1:8081/v1")
+        self.assertFalse(model.yes.isChecked())
+        self.assertEqual(model.key.text(), "")
+        self.assertFalse(model.send.isEnabled())
+
+    def test_mcp_flags_and_correction_are_opt_in(self):
+        import json
+
+        from drawing.ui.mcp_setup import Connection
+
+        dialog = Connection(self.w, self.root, review=True)
+        self.addCleanup(dialog.close)
+
+        def opts():
+            servers = json.loads(dialog.code.toPlainText())["mcpServers"]
+            return next(iter(servers.values()))["args"]
+
+        flags = {"--share-details", "--allow-dwg", "--allow-output"}
+        self.assertFalse(flags.intersection(opts()))
+        for widget in (dialog.write, dialog.details, dialog.dwg):
+            widget.setChecked(True)
+        self.assertTrue(flags.issubset(opts()))
+        dialog.details.setChecked(False)
+        self.assertNotIn("--share-details", opts())
+        self.w.show_page(8)
+        page = self.w.correction
+        self.assertFalse(page.ai.isEnabled())
+        self.assertFalse(page.save.isEnabled())
+        self.assertFalse(page.selected)
+
     def test_api_starts_only_when_requested_and_closes_with_window(self):
         from PySide6.QtWidgets import QLineEdit
 

@@ -49,6 +49,23 @@ class ExampleTests(unittest.TestCase):
         self.assertEqual(ws["J2"].value, "=D2*E2*G2/1000000")
         self.assertEqual(ws.freeze_panes, "D2")
 
+    def test_wood_and_correction_are_self_contained(self):
+        from drawing.correction.plan import STYLE, create
+        from drawing.millwork.form import load_form
+        from drawing.millwork.interview import local_notes
+        from drawing.millwork.plan import plan_house
+
+        demo = examples.create_examples(self.root, "wood")
+        self.assertCountEqual([f.name for f in demo.iterdir()], (examples.WOOD, examples.NOTES))
+        plan = plan_house(load_form(demo / examples.WOOD))
+        self.assertTrue(plan.brief.ready)
+        self.assertEqual(plan.count, 57)
+        draft = local_notes((demo / examples.NOTES).read_text(encoding="utf-8-sig"))
+        self.assertTrue(plan_house(draft.draft()).brief.ready)
+        folder = examples.create_examples(self.root, "correction")
+        plan = create(folder / examples.CORRECTION)
+        self.assertEqual(len([e for e in plan.edits if e.kind == STYLE]), 4)
+
     def test_two_deliberate_model_errors(self):
         root = examples.create_examples(self.root, "cabinet")
         good = read_model(root / examples.NORMAL)

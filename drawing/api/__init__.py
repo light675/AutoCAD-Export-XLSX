@@ -69,11 +69,21 @@ __all__ = [
     "make_sample",
     "deliver",
     "review_pair",
+    "request_review",
+    "inspect_pair",
 ]
 
 
 def __getattr__(name):
     # 只在调用出图时加载 PDF 引擎，基础 DXF 解析不依赖桌面环境与 MCP。
+    if name == "inspect_pair":
+        from drawing.millwork.inspection import inspect_pair
+
+        return inspect_pair
+    if name == "request_review":
+        from drawing.millwork.assistant import request_review
+
+        return request_review
     if name in {"make_sample", "deliver", "review_pair"}:
         from drawing.millwork import workflow
 

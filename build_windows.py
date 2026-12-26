@@ -246,7 +246,37 @@ def package(app, output):
     return output / ARCHIVE
 
 
+async def verify_stdio(app, root, env):
+    """用官方客户端启动单独的控制台程序。校验初始化、只读范围和需求模板。"""
+    import mcp
+
+    params = mcp.StdioServerParameters(
+        command=str(app / (APP_TITLE + "MCP.exe")),
+        args=["--mcp", "--workspace", str(root)],
+        cwd=root,
+        env={key: env[key] for key in ("TEMP", "TMP", "SYSTEMROOT", "WINDIR", "PATH") if key in env},
+    )
+    async with mcp.Client(params, read_timeout_seconds=45) as client:
+        status = await client.call_tool("cad_status", {})
+        info = status.structured_content
+        if status.is_error or not info or info["version"] != VERSION or info["write"] or info["dwg_allowed"]:
+            raise RuntimeError("MCP 只读启动状态异常。")
+        available = {t.name for t in (await client.list_tools()).tools}
+        if not {"check_brief", "parse_document"} <= available or available & {
+            "apply_names",
+            "approve_and_draw",
+            "write_brief",
+        }:
+            raise RuntimeError("MCP 默认权限或工具注册异常。")
+        reply = await client.call_tool("check_brief", {"brief": {}})
+        if reply.is_error or reply.structured_content.get("ready_for_sample") is not False:
+            raise RuntimeError("MCP 未能检查缺失的字段。")
+        print(f"MCP stdio {len(available)} 项只读工具通过初始化检查")
+
+
 def main():
+    import asyncio
+
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", required=True, type=Path, help="新目录，不会覆盖已有构建")
     p.add_argument("--qt-sources", type=Path, help="按 windows/qt-sources.sha256 下载的官方归档目录")
@@ -269,6 +299,7 @@ def main():
     # 使用独立进程和临时目录，验证 GUI、Qt 插件、多进程、DXF、Logo 和 XLSX。
     env = clean_environment()
     with tempfile.TemporaryDirectory(prefix="自检 ", dir=output) as tmp:
+        asyncio.run(verify_stdio(app, Path(tmp), env))
         for flag, name in (("--self-test", "核验"), ("--feature-test", "功能核验")):
             target = Path(tmp) / name
             result = subprocess.run(

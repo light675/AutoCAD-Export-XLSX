@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from math import ceil
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -13,7 +14,7 @@ from openpyxl import Workbook, load_workbook
 import workbook_style as S
 from drawing.files import publish_copy
 
-from .evidence import Review, audit_id
+from .evidence import Review, audit_id, measurements_for_review
 from .inspection import TOLERANCE, Audit, Reading
 from .plan import Plan, fmt
 
@@ -25,6 +26,8 @@ STATES = {
     "提示": (S.WARN, S.AMBER),
     "未测量": (S.WARN, S.AMBER),
     "异常": (S.ERROR, S.RED),
+    "结论冲突": (S.ERROR, S.RED),
+    "相符": (S.MINT, S.TEAL),
     "未核对": (S.MIST, S.MUTED),
 }
 
@@ -32,11 +35,12 @@ STATES = {
 def _table(book, name, title, subtitle, headers, widths, rows, *, flags=()):
     ws = book.create_sheet(name)
     S.table_header(ws, title, subtitle, headers, widths, freeze=2, count=len(rows))
-    if sum(widths) <= 125:
+    portrait = sum(widths) <= 125
+    if portrait:
         ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
     ws.sheet_properties.tabColor = S.TEAL
     for index, row in enumerate(rows, 5):
-        height = 25
+        height = 23
         for col, (val, w) in enumerate(zip(row, widths, strict=True), 1):
             bg = S.PAPER if index % 2 else S.MIST
             color = S.TEXT
@@ -61,6 +65,15 @@ def _table(book, name, title, subtitle, headers, widths, rows, *, flags=()):
             if isinstance(val, str):
                 height = max(height, S.height_for(val, w - 3))
         ws.row_dimensions[index].height = height
+    # 末页只有几行时按 A4 可印区域微调缩放。长表按宽度正常分页，避免字号过小。
+    if len(rows) <= 120:
+        usable = (560, 775) if portrait else (800, 525)
+        scale = min(1, usable[0] / (sum(widths) * 5.55))
+        head = sum(ws.row_dimensions[i].height for i in range(1, 5))
+        body = sum(ws.row_dimensions[i].height for i in range(5, len(rows) + 5))
+        pages = ceil(body / (usable[1] / (scale * 0.93) - head))
+        if 1 <= pages <= 4:
+            ws.page_setup.fitToHeight = pages
     return ws
 
 
@@ -246,19 +259,26 @@ class Report:
 
     def opinions(self, book):
         notes = self.notes
-        rows = [
-            (r.code, "差异" if r.fields else "一致", notes[r.code].conclusion, notes[r.code].reason)
-            for r in self.audit.items
-        ]
+        basis = measurements_for_review(self.audit)
+        rows = []
+        for r in self.audit.items:
+            n = notes[r.code]
+            result = "差异" if r.fields else "一致"
+            state = (
+                "需复核" if n.conclusion == "需复核" else ("结论冲突" if n.conclusion != result else "相符")
+            )
+            rows.append((r.code, result, n.conclusion, n.reason, basis[r.code], state))
         _table(
             book,
             "AI 复核",
             "AI 逐项复核意见",
-            "模型    " + self.review.model + "\n复核意见与程序实测分列，意见不能更改实测结果。",
-            ("板号", "算法结果", "AI 意见", "核对依据与建议"),
-            (14, 15, 16, 86),
+            "模型    "
+            + self.review.model
+            + "\n只比较结论是否相符，模型给出的理由可能有误。请对照实测依据核查。",
+            ("板号", "程序结果", "AI 意见", "模型原话 · 请核对", "程序实测依据    DXF → DWG", "结论对照"),
+            (12, 13, 13, 62, 54, 15),
             rows,
-            flags=(2, 3),
+            flags=(2, 3, 6),
         )
 
     def summary(self, book):
@@ -327,15 +347,17 @@ class Report:
             f"同号匹配名称、长宽方向、厚度与数量。长宽厚各允许 {TOLERANCE:g} mm 误差，同号多规格需逐一核对。",
         )
         if self.review:
-            flagged = sum(n.conclusion != "一致" for n in self.review.notes)
+            stats = self.review.summary(a)
+            flagged = stats["AI待核"]
+            conflicts = stats["结论冲突"]
             wide(
                 10,
                 "AI 复核",
-                f"{self.review.model}    已返回 {len(self.review.notes)} 条意见，{flagged} 条建议另行核查。",
-                bool(flagged),
+                f"{self.review.model}    已返回 {len(self.review.notes)} 条意见，{flagged} 条建议另行核查。AI 与程序判定冲突 {conflicts} 条。",
+                bool(flagged or conflicts),
             )
         else:
-            wide(10, "AI 复核", "尚未收到 AI 意见。可通过 MCP 对交付图重新测量后提交逐项复核。", True)
+            wide(10, "AI 复核", "尚未收到 AI 意见。可通过 MCP 或成品页重新测量后提交逐项复核。", True)
         wide(
             11,
             "复核范围",
@@ -345,11 +367,37 @@ class Report:
         wide(13, "DWG 指纹", a.dwg_id)
         if self.plan:
             wide(14, "需求书指纹", self.plan.brief.digest)
+        issues = self.plan.brief.issues if self.plan else ()
+        topics = []
+        if a.errors:
+            topics.append(f"无法核验 {len(a.errors)} 处")
+        if a.differences:
+            topics.append("差异 " + "、".join(i.code for i in a.differences[:3]))
+        if issues:
+            first = next((i for i in issues if i.field.startswith("G")), issues[0])
+            topics.append(f"工艺与复尺提示 {len(issues)} 条。{first.message[:95]}")
+        if self.review:
+            verdicts = self.notes
+            disputed = [r.code for r in a.items if verdicts[r.code].conclusion != "一致" or r.fields]
+            if disputed:
+                topics.append("核对 AI 意见 " + "、".join(disputed[:3]))
+        wide(
+            15,
+            "请先处理" if topics else "下一步",
+            "    ".join(topics) if topics else "请结合现场复尺、设计要求与加工条件复核。",
+            bool(topics),
+        )
         for col, name in ((1, "逐项核对"), (3, "DXF 算法"), (5, "DWG 实测")):
             cell = S.span(cover, 16, col, col + 1, "打开" + name, bg=S.MINT, align="center")
             S.link(cell, name, "A1")
         cover.row_dimensions[16].height = 34
-        S.setup(cover, "A1:F16", landscape=True, one_page=True)
+        links = ["核验提示" if issues or a.errors else "", "实测索引", "AI 复核" if self.review else ""]
+        for col, name in zip((1, 3, 5), links):
+            if name:
+                cell = S.span(cover, 17, col, col + 1, "打开" + name, bg=S.MIST, align="center")
+                S.link(cell, name, "A1")
+        cover.row_dimensions[17].height = 30
+        S.setup(cover, "A1:F17", landscape=True, one_page=True)
 
     def comparison(self, book):
         def spec(m):

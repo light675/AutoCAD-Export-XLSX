@@ -26,6 +26,9 @@ TARGET = "待补名称.xlsx"
 REFERENCE = "已核参考表.csv"
 OLD = "餐边柜 · 初稿.csv"
 NEW = "餐边柜 · 复尺后.csv"
+WOOD = "梧桐里 · 全屋木作需求.docx"
+NOTES = "玄关 · 沟通记录.txt"
+CORRECTION = "书柜 · 校订练习.dxf"
 
 GUIDE = """图纸出表  |  离线练习文件
 
@@ -51,6 +54,16 @@ GUIDE = """图纸出表  |  离线练习文件
 4. 版本对照
    依次选择「餐边柜 · 初稿.csv」与「餐边柜 · 复尺后.csv」。核实层板尺寸和件数、门板工艺及单价，
    检查新增与减少的板件，导出含差异和原始位置的复核清单。
+
+5. 全屋出图
+   在「全屋出图」导入「梧桐里 · 全屋木作需求.docx」，查看护墙板、门套和柜体。
+   检查提示，特别是超出原板尺寸的 G0009。选 C01 试画，打开 PDF 逐项核对，再由本人确认。
+   完整出图依赖本机 AutoCAD Core Console。成品包括 DXF、DWG、PDF、三维模型与三份工作簿。
+   也可以在「对话整理」粘贴「玄关 · 沟通记录.txt」，选择离线提取，检查 60 个字段。
+
+6. DXF 校订
+   在「DXF 校订」拖入「书柜 · 校订练习.dxf」，对照原文与修改预览。
+   只勾选确认的建议，另存 DXF 副本。核对原件未改动，检查校订清单和核验记录。
 """
 
 
@@ -166,9 +179,46 @@ def _revisions(root):
             writer.writerows(rows)
 
 
+def _correction(root):
+    import ezdxf
+    from ezdxf import zoom
+
+    doc = ezdxf.new("R2018", units=4)
+    doc.layers.add("部件拆单")
+    doc.styles.add("CN", font="msyh.ttc")
+    ms = doc.modelspace()
+    for i, text in enumerate(
+        (
+            "玄光柜",
+            "B01 左侧板 1800X400*18=1",
+            "B02 右侧板 1800*400*18=1",
+            "B03 未命名 764x385x18=3",
+            "B04 背板 1800×800×9=1",
+            "B05 踢脚板 764X80X18=1",
+            "开槽 300*7*5=1",
+        )
+    ):
+        ms.add_text(text, dxfattribs={"insert": (0, 780 - i * 82), "style": "CN", "height": 36})
+    # 一块没有文字的加工轮廓，使用者可选择另加一个不打印标签。
+    ms.add_lwpolyline(
+        [(1150, 100), (1914, 100), (1914, 485), (1150, 485)], close=True, dxfattribs={"layer": "部件拆单"}
+    )
+    zoom.extents(ms)
+    doc.saveas(root / CORRECTION)
+
+
+def _wood(root):
+    from .millwork.fields import example
+    from .millwork.form import save_form
+    from .millwork.interview import SAMPLE
+
+    save_form(example(), root / WOOD)
+    (root / NOTES).write_text(SAMPLE, encoding="utf-8-sig")
+
+
 def create_examples(output: Path, kind: str = "all") -> Path:
     """按需生成一套练习文件，先写入临时目录，完成后整个目录一起移动。"""
-    if kind not in {"all", "scan", "cabinet", "names", "trial", "compare"}:
+    if kind not in {"all", "scan", "cabinet", "names", "trial", "compare", "wood", "correction"}:
         raise ValueError("无法识别的练习类型。")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -197,6 +247,10 @@ def create_examples(output: Path, kind: str = "all") -> Path:
             _names(root)
         if kind in ("all", "compare"):
             _revisions(root)
+        if kind in ("all", "wood"):
+            _wood(root)
+        if kind in ("all", "correction"):
+            _correction(root)
         if kind == "all":
             from .pipeline import sample_drawing
 

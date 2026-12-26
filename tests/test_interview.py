@@ -105,6 +105,27 @@ class Intake(unittest.TestCase):
             self.assertEqual(n.rejected, 1)
             self.assertTrue(all(f.source == "AI" for f in n.facts))
 
+            self.assertEqual(len(n.unparsed), 1)
+            self.assertIn("第 2 行", n.unparsed[0])
+
+    def test_swapped_and_omitted_dimensions(self):
+        data = {
+            "items": [
+                candidate("height", "1800"),
+                candidate("width", "2200"),
+                candidate("door", "1"),
+                candidate("depth", "580"),
+                candidate("thickness", "9"),
+            ]
+        }
+        notes = validate("柜体宽 1800，高 2200，总深 580，背板厚9", data, source="AI")
+        self.assertEqual(notes.rejected, 4)
+        self.assertEqual(notes.draft()["cabinets"], [{"depth": 580}])
+        self.assertEqual(len(notes.unparsed), 3)
+        self.assertTrue(any("背板厚" in gap for gap in notes.unparsed))
+        notes = local_notes("柜体 C01，宽1800\n柜体 C01，宽1800左右")
+        self.assertNotIn("width", str(notes.draft()))
+
     def test_input_limits(self):
         for raw in ("", "a" * 1201, "a" * 12001, "\n".join(["柜体"] * 201), "柜体\x00 10"):
             with self.assertRaises(ValueError):
