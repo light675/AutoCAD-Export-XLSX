@@ -8,11 +8,15 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
-from drawing.dwg import detect
+from drawing.dwg import _READ_SCRIPT, detect
 from drawing.files import publish_copy
 from drawing.process import run_hidden
+from dxf_reader import read_dxf_safely
+
+from .solids import Model, read_solids
 
 _SAVE = "_.SAVEAS\n_2018\nwhole.dwg"
 # 原生测量只读矩形与身份文字。尺寸公式所在的 AX-PART 层不在选择集内。
@@ -40,13 +44,14 @@ def ready():
     return bool(tool and tool.program.name.lower() == "accoreconsole.exe")
 
 
-def _run(source, folder, *, record):
+def _run(source, folder, *, record, assembly=False):
     tool = detect()
     if not tool or tool.program.name.lower() != "accoreconsole.exe":
         raise ValueError("DWG 生成与原生测量需要本机安装并完成授权的 AutoCAD Core Console。")
     script = folder / "job.scr"
     script.write_bytes(
         ((_OBSERVE if record else _SAVE).strip().replace("\n", "\r\n") + "\r\n").encode("ascii")
+        + (_READ_SCRIPT if assembly else b"")
     )
     copy = folder / ("model.dwg" if record else "model.dxf")
     shutil.copyfile(source, copy)
@@ -85,7 +90,13 @@ def create_dwg(source: Path, destination: Path) -> Path:
         return publish_copy(destination, lambda out: shutil.copyfile(data, out))
 
 
-def observations(source: Path) -> str:
+@dataclass(frozen=True)
+class Capture:
+    contours: str
+    model: Model
+
+
+def observations(source: Path, *, assembly=False) -> str | Capture:
     """重新打开成品，不复用创建进程、需求对象或来自 DXF 的尺寸。"""
     if source.suffix.lower() != ".dwg":
         raise ValueError("原生核验需要交付的 DWG 文件。")
@@ -93,7 +104,17 @@ def observations(source: Path) -> str:
         if file.read(6) != b"AC1032":
             raise ValueError("请选择本软件生成的 DWG 2018 交付图。")
     with tempfile.TemporaryDirectory(prefix="cad-check-") as temp:
-        result = _run(source, Path(temp), record=True)
+        result = _run(source, Path(temp), record=True, assembly=assembly)
         if result.stat().st_size > 64 * 1024 * 1024:
             raise ValueError("测量结果过大，请按墙面分批生成。")
-        return result.read_text(encoding="utf-8-sig")
+        lines = result.read_text(encoding="utf-8-sig")
+        if not assembly:
+            return lines
+        saved = Path(temp) / "result.dxf"
+        if not saved.is_file() or saved.is_symlink() or not 48 <= saved.stat().st_size <= 1024**3:
+            raise ValueError("未能从 DWG 取得三维核验副本，无法确认装配实体。")
+        doc, mode = read_dxf_safely(saved)
+        model = read_solids(doc)
+        if mode.endswith("recover"):
+            model.errors.append("DWG 三维副本需要恢复，可能缺少实体。")
+        return Capture(lines, model)

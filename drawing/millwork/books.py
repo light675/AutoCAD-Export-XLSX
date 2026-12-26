@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -160,20 +160,73 @@ class Report:
             rows,
             flags=(12,) if dwg else (),
         )
+        if reading.model and reading.model.solids:
+            self.assembly(book, reading, dwg)
         if dwg:
+            corners = {f.handle: f for f in reading.contours}
+
+            def index_row(m, h):
+                f = corners.get(h)
+                if not f:
+                    return (m.code, m.name, h, *m.size, "", "", "", "", "")
+                x, y = zip(*f.corners)
+                return (m.code, m.name, h, *m.size, f.text_handle, min(x), min(y), max(x), max(y))
+
             _table(
                 book,
                 "实测索引",
                 "板件实体索引",
                 "各实体按句柄定位。长宽取自板件的 X、Y 方向，厚度取自挤出厚度。",
-                ("板号", "名称", "实体句柄", "长度 mm", "宽度 mm", "厚度 mm"),
-                (16, 22, 24, 16, 16, 16),
-                [(m.code, m.name, h, *m.size) for m in reading.parts for h in m.handles],
+                (
+                    "板号",
+                    "名称",
+                    "轮廓句柄",
+                    "长度 mm",
+                    "宽度 mm",
+                    "厚度 mm",
+                    "标记句柄",
+                    "最小 X",
+                    "最小 Y",
+                    "最大 X",
+                    "最大 Y",
+                ),
+                (13, 18, 14, 13, 13, 13, 14, 16, 16, 16, 16),
+                [index_row(m, h) for m in reading.parts for h in m.handles],
             )
             if self.review:
                 self.opinions(book)
         if reading.errors:
             self.alerts(book, reading.errors, with_plan=False)
+
+    def assembly(self, book, reading, dwg):
+        from drawing.cabinet.model import ROLES
+
+        title = ("DWG" if dwg else "DXF") + " 三维"
+        rows = []
+        for p in reading.model.solids:
+            anchor = {"left": "左", "right": "右"}.get(p.hinge, "")
+            rows.append((p.code, p.cabinet, ROLES[p.role], p.handle, *p.center, *p.size, anchor))
+        _table(
+            book,
+            title,
+            title + "装配实体    /    " + str(len(rows)) + " 件",
+            "直接读取 ACIS 实体。中心为图中装配区的世界坐标，尺寸为三轴跨度，单位 mm。与墙面安装坐标分开记录。",
+            (
+                "板号",
+                "柜号",
+                "用途",
+                "实体句柄",
+                "中心 X",
+                "中心 Y",
+                "中心 Z",
+                "X 跨度",
+                "Y 跨度",
+                "Z 跨度",
+                "铰链侧",
+            ),
+            (13, 13, 14, 15, 17, 17, 17, 14, 14, 14, 11),
+            rows,
+        )
 
     def alerts(self, book, errors, *, with_plan=True):
         rows = [("异常", "图纸测量", s) for s in errors]
@@ -201,7 +254,7 @@ class Report:
             book,
             "AI 复核",
             "AI 逐项复核意见",
-            "模型    " + self.review.model + "\n复核意见由 MCP 客户端提交，不会更改实际量测结果。",
+            "模型    " + self.review.model + "\n复核意见与程序实测分列，意见不能更改实测结果。",
             ("板号", "算法结果", "AI 意见", "核对依据与建议"),
             (14, 15, 16, 86),
             rows,
@@ -286,7 +339,7 @@ class Report:
         wide(
             11,
             "复核范围",
-            "实测覆盖 AX-CUT 下的矩形板件及 AX-ID 标记。未校核五金、承载、现场复尺和加工余量。",
+            f"已测量 AX-CUT 轮廓和 AX-ID 标记，核对柜体实体 {counts['DXF柜体实体'] or 0} / {counts['DWG柜体实体'] or 0} 件。请另核五金、承载、复尺与加工余量。",
         )
         wide(12, "DXF 指纹", a.dxf_id)
         wide(13, "DWG 指纹", a.dwg_id)
@@ -380,8 +433,8 @@ class Report:
         book = _book()
         self.summary(book)
         self.comparison(book)
-        self.source(book, Reading(self.audit.formulas.parts), dwg=False)
-        self.source(book, Reading(self.audit.measurements.parts), dwg=True)
+        self.source(book, replace(self.audit.formulas, errors=[]), dwg=False)
+        self.source(book, replace(self.audit.measurements, errors=[]), dwg=True)
         outputs.append(publish_copy(folder / f"03_交叉核验{suffix}.xlsx", lambda path: _mark(book, path)))
         return outputs
 

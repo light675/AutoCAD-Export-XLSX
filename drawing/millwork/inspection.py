@@ -15,7 +15,8 @@ from cutlist_parser import parse_block_cutlist
 from drawing.dwg import _fingerprint
 from dxf_reader import read_dxf_safely
 
-from .native import observations
+from . import native
+from .solids import Model, check_solid_pair, expect_owner, read_solids
 
 MAX_CUTS = 2400
 ID = re.compile(r"G[0-9]{4,6}")
@@ -45,17 +46,30 @@ class Measure:
             raise ValueError("板件数量无效。")
 
 
+@dataclass(frozen=True)
+class Footprint:
+    handle: str
+    text_handle: str
+    code: str
+    corners: tuple[tuple[float, float], ...]
+    thickness: float
+
+
 @dataclass
 class Reading:
     parts: list[Measure] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    model: Model | None = None
+    contours: list[Footprint] = field(default_factory=list)
 
 
 def read_formulas(path: Path) -> Reading:
     if path.suffix.lower() != ".dxf":
         raise ValueError("请提供与成品对应的 DXF 文件。")
     doc, mode = read_dxf_safely(path)
-    reading = Reading()
+    model = read_solids(doc)
+    reading = Reading(model=model)
+    reading.errors.extend("DXF " + message for message in model.errors)
     if doc.units != 4:
         reading.errors.append("DXF 单位不是毫米。")
     if mode == "recover":
@@ -86,6 +100,13 @@ def read_formulas(path: Path) -> Reading:
             reading.errors.append(f"公式 {handle} 无法还原有效编号与三边尺寸。")
         else:
             reading.parts.append(part)
+            try:
+                owner = expect_owner(entity)
+            except ValueError:
+                reading.errors.append(f"公式 {handle} 柜号标记异常。")
+            else:
+                if owner:
+                    model.owners[part.code] = owner
         if len(reading.parts) + len(reading.errors) > MAX_CUTS:
             raise ValueError("公式层记录过多，请分批核验。")
     if not reading.parts:
@@ -159,6 +180,7 @@ def read_shapes(text: str) -> Reading:
     shapes, labels, errors = _decode(text)
     used = set()
     groups = defaultdict(list)
+    contours = []
     for shape in shapes:
         try:
             x1, y1, x2, y2 = shape.extent()
@@ -170,6 +192,7 @@ def read_shapes(text: str) -> Reading:
             used.add(handle)
             part = Measure(code, name.strip(), round(x2 - x1, 6), round(y2 - y1, 6), shape.thickness, 1)
             groups[part].append(shape.handle)
+            contours.append(Footprint(shape.handle, handle, code, tuple(shape.vertices), shape.thickness))
         except ValueError as exc:
             errors.append(f"轮廓 {shape.handle} 无法测量。{exc}")
     for handle, *_ in labels:
@@ -178,7 +201,7 @@ def read_shapes(text: str) -> Reading:
     if not groups:
         errors.append("未能测量 AX-CUT 与 AX-ID 对应的板件。")
     parts = [Measure(p.code, p.name, *p.size, len(handles), tuple(handles)) for p, handles in groups.items()]
-    return Reading(sorted(parts, key=lambda p: p.code), errors)
+    return Reading(sorted(parts, key=lambda p: p.code), errors, contours=contours)
 
 
 @dataclass(frozen=True)
@@ -217,6 +240,10 @@ class Audit:
             "DXF件数": sum(p.quantity for p in self.formulas.parts),
             "DWG件数": sum(p.quantity for p in self.measurements.parts),
             "两路一致": self.matches,
+            "DXF柜体实体": len(self.formulas.model.solids) if self.formulas.model is not None else None,
+            "DWG柜体实体": len(self.measurements.model.solids)
+            if self.measurements.model is not None
+            else None,
         }
 
 
@@ -229,7 +256,8 @@ def compare(left: Reading, right: Reading, tolerance=TOLERANCE) -> Audit:
     for p in right.parts:
         after[p.code].append(p)
     rows = []
-    for code in sorted(before.keys() | after.keys()):
+    solid_changes = check_solid_pair(left, right, tolerance)
+    for code in sorted(before.keys() | after.keys() | solid_changes.keys()):
         flags = []
         aa, bb = before[code], after[code]
         a = aa[0] if len(aa) == 1 else None
@@ -250,14 +278,26 @@ def compare(left: Reading, right: Reading, tolerance=TOLERANCE) -> Audit:
                     flags.append(title)
             if a.quantity != b.quantity:
                 flags.append("数量")
+        flags.extend(solid_changes.get(code, ()))
         rows.append(Difference(code, a, b, tuple(flags)))
     return Audit(left, right, rows)
+
+
+def observations(dwg: Path):
+    return native.observations(dwg, assembly=True)
 
 
 def inspect_pair(dxf: Path, dwg: Path) -> Audit:
     dxf_id, dwg_id = (_fingerprint(p).hex() for p in (dxf, dwg))
     first = read_formulas(dxf)
-    second = read_shapes(observations(dwg))
+    scan = observations(dwg)
+    if isinstance(scan, native.Capture):
+        second = read_shapes(scan.contours)
+        second.model = scan.model
+        second.errors.extend("DWG " + message for message in scan.model.errors)
+    else:
+        second = read_shapes(scan)
+        second.errors.append("缺少独立 DWG 三维读取，无法核验实体。")
     if (dxf_id, dwg_id) != tuple(_fingerprint(p).hex() for p in (dxf, dwg)):
         raise ValueError("交付图在核验期间发生变化。请重新读取。")
     result = compare(first, second)

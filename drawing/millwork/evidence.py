@@ -105,3 +105,30 @@ def evidence(audit: Audit, offset=0, limit=25, *, differences_only=False):
         "errors": audit.errors[:40],
         "error_count": len(audit.errors),
     }
+
+
+def piece_evidence(audit: Audit, code: str, offset=0, limit=20):
+    """给出每一块实际板的轮廓坐标和实体记录，供客户端独立重算与复查。"""
+    if not isinstance(code, str) or code not in {row.code for row in audit.items}:
+        raise ValueError("请传入本次核验中的板号。")
+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("请使用非负偏移量和 1 至 50 的每页行数。")
+
+    def solids(reading):
+        return [s for s in reading.model.solids if s.code == code] if reading.model else []
+
+    groups = {
+        "dwg_contours": [r for r in audit.measurements.contours if r.code == code],
+        "dxf_solids": solids(audit.formulas),
+        "dwg_solids": solids(audit.measurements),
+    }
+    return {
+        "audit_id": audit_id(audit),
+        "unit": "mm",
+        "code": code,
+        "offset": offset,
+        "source": "AX-CUT 实测角点和挤出厚度，AX-3D 装配区的实体中心、三轴跨度和铰链方向。各列表独立分页。",
+        "counts": {k: len(v) for k, v in groups.items()},
+        "more": any(offset + limit < len(v) for v in groups.values()),
+        **{k: [asdict(i) for i in v[offset : offset + limit]] for k, v in groups.items()},
+    }

@@ -193,6 +193,7 @@ def _schedule(sheet, plan, x, y):
         groups[p.owner].append(p)
     y0 = y
     sheet.text("下料公式    长 × 宽 × 厚 = 件数", x, y0 + 260, 72, "AX-TITLE")
+    cabinets = {u.key for u in plan.units if u.section == "cabinets"}
     for owner, pieces in groups.items():
         for n in range(0, len(pieces), 30):
             rows = pieces[n : n + 30]
@@ -203,7 +204,9 @@ def _schedule(sheet, plan, x, y):
             sheet.text(owner + "    " + rows[0].wall, x, y + 50, 44, "AX-TITLE")
             sheet.box(Rect(x, y - h, 2250, h), "图框")
             for i, p in enumerate(rows):
-                sheet.text(p.formula, x + 64, y - 112 - i * 82, 36, "AX-PART")
+                line = sheet.text(p.formula, x + 64, y - 112 - i * 82, 36, "AX-PART")
+                if owner in cabinets:
+                    line.set_xdata(APP, [(1000, "CABINET"), (1000, owner)])
             y -= h + 330
     return x + 3100
 
