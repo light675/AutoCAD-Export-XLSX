@@ -50,21 +50,43 @@ class Review:
     def by_code(self):
         return {n.code: n for n in self.notes}
 
+    def lines(self, audit: Audit):
+        """同一套冲突判定用于弹窗、表格与汇总。AI 选择待核与明确冲突分别标记。"""
+        notes = self.by_code()
+        basis = measurements_for_review(audit)
+        for row in audit.items:
+            n = notes[row.code]
+            result = "差异" if row.fields else "一致"
+            state = (
+                "需复核" if n.conclusion == "需复核" else ("结论冲突" if n.conclusion != result else "相符")
+            )
+            yield row.code, result, n.conclusion, n.reason, basis[row.code], state
+
     def summary(self, audit: Audit):
-        by_code = self.by_code()
-        conflict = [
-            r.code
-            for r in audit.items
-            if by_code[r.code].conclusion == "一致"
-            and r.fields
-            or by_code[r.code].conclusion == "差异"
-            and not r.fields
-        ]
         return {
             "AI意见": len(self.notes),
             "AI待核": sum(n.conclusion != "一致" for n in self.notes),
-            "结论冲突": len(conflict),
+            "结论冲突": sum(r[-1] == "结论冲突" for r in self.lines(audit)),
         }
+
+
+def checked_feedback(audit: Audit, data) -> Review:
+    if not isinstance(data, dict) or data.keys() != {"audit_id", "model", "notes"}:
+        raise ValueError("请提供核验标识、模型与逐条意见。")
+    return validate_review(audit, data["audit_id"], data["model"], data["notes"])
+
+
+def read_feedback(path):
+    from pathlib import Path
+
+    from drawing.api.schema import decode
+
+    file = Path(path)
+    if file.is_symlink() or file.is_junction() or not file.is_file() or file.suffix.lower() != ".json":
+        raise ValueError("请选择 MCP 生成的 AI复核意见.json。")
+    if file.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError("复核文件超过 8 MiB，请检查文件。")
+    return decode(file.read_bytes().removeprefix(b"\xef\xbb\xbf"))
 
 
 def validate_review(audit: Audit, identifier, model, notes) -> Review:

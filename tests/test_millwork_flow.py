@@ -114,6 +114,38 @@ class Approval(Folder):
                 workflow.deliver(example(), self.out, sample, **args)
             self.assertEqual(len(list(self.out.iterdir())), 1)
 
+    def test_unedited_form_link_checked_before_and_after_work(self):
+        sample = self._sample()
+        path = save_form(example(), self.out / "客户核对版.docx")
+        workflow._check_current(path, workflow.plan_house(example()))
+        self.assertNotIn(str(self.out), (sample / workflow.RECEIPT).read_text("utf-8"))
+        changed = example()
+        changed["project"]["revision"] = "B03"
+        path.write_bytes(save_form(changed, self.out / "修改.docx").read_bytes())
+        with patch.object(workflow.native, "ready") as ready:
+            with self.assertRaisesRegex(ValueError, "需求书已更改"):
+                workflow.deliver(
+                    example(),
+                    self.out,
+                    sample,
+                    code="01234567",
+                    reviewer="样例",
+                    confirmed=True,
+                    source_form=path,
+                )
+            with self.assertRaisesRegex(ValueError, "需求书已更改"):
+                workflow.make_sample(example(), self.out, "T01", source_form=path)
+            ready.assert_not_called()
+
+        def mutate_during_work(selection, file, code):
+            file.write_bytes(b"proof")
+            path.write_bytes(b"changed")
+
+        with patch.object(workflow, "proof", side_effect=mutate_during_work):
+            with self.assertRaisesRegex(ValueError, "无法读取"):
+                workflow.make_sample(changed, self.out, "T01", with_dwg=False, source_form=path)
+        self.assertEqual([p for p in self.out.iterdir() if p.is_dir()], [sample])
+
     def test_record_and_sample_not_interchangeable(self):
         sample = self._sample()
         data = json.loads((sample / workflow.RECEIPT).read_text("utf-8"))

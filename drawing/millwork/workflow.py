@@ -22,7 +22,7 @@ from drawing.dwg import _fingerprint
 from . import native
 from .books import Report, dxf_sample
 from .cad import create_dxf
-from .evidence import audit_id, validate_review
+from .evidence import audit_id, checked_feedback
 from .form import load_form, save_form, save_json
 from .inspection import compare, inspect_pair, read_formulas
 from .plan import Plan, plan_house
@@ -231,10 +231,27 @@ def _make(plan: Plan, root: Path, progress, *, partial, with_dwg, reviewer=""):
     return audit
 
 
-def make_sample(payload, output, owner, *, with_dwg=None, origin="", progress=lambda _: None) -> Job:
+def _check_current(source_form, plan):
+    """仅在当前会话核对用户直接导入的需求书，不把电脑路径写入试画记录。"""
+    if source_form is None:
+        return
+    from .brief import read
+
+    try:
+        current = read(load_form(Path(source_form)))
+    except (OSError, ValueError) as exc:
+        raise ValueError("本次导入的需求书无法读取，请重新导入或重新保存表单。") from exc
+    if not current.ready or current.digest != plan.brief.digest:
+        raise ValueError("本次导入的需求书已更改，请导入最新版本再试画。")
+
+
+def make_sample(
+    payload, output, owner, *, with_dwg=None, origin="", source_form=None, progress=lambda _: None
+) -> Job:
     progress("核对需求、墙面定位与三维干涉")
     plan = plan_house(payload)
     plan.brief.require()
+    _check_current(source_form, plan)
     selection = plan.sample(owner)
     if with_dwg is None:
         with_dwg = native.ready()
@@ -246,6 +263,7 @@ def make_sample(payload, output, owner, *, with_dwg=None, origin="", progress=la
         progress("生成校样，等待使用者核对")
         code = f"{secrets.randbelow(100000000):08d}"
         proof(selection, folder / SAMPLE_PDF, code=code[:4] + " " + code[4:])
+        _check_current(source_form, plan)
         _record_sample(plan, folder, code, owner, origin)
     return _job(dest, "待确认", selection, owner, audit)
 
@@ -259,11 +277,13 @@ def deliver(
     reviewer,
     confirmed=False,
     resolve_origin=None,
+    source_form=None,
     progress=lambda _: None,
 ) -> Job:
     progress("验证试画、确认信息与本次需求")
     plan = plan_house(payload)
     plan.brief.require()
+    _check_current(source_form, plan)
     approval = _validated(plan, sample_dir, code, reviewer, confirmed, resolve_origin)
     if not native.ready():
         raise ValueError("整套 DWG 出图和独立测量需要本机已授权的 AutoCAD Core Console。试画文件仍保留。")
@@ -281,6 +301,7 @@ def deliver(
                 base = folder / "三维柜体" / ("柜体_" + u.key)
                 write_model(u.structure.assembly, base.with_suffix(".json"))
                 export_workbook(u.structure, base.with_suffix(".xlsx"))
+        _check_current(source_form, plan)
         if approval != _validated(plan, sample_dir, code, reviewer, confirmed, resolve_origin):
             raise ValueError("试画文件在生成期间发生变化，请重新核对。")
         phase = "双路一致，待 AI 复核" if audit.matches else "双路异常，需人工核对"
@@ -328,7 +349,7 @@ def _context(folder, audit):
             return None
         if not compare(plan.expected(), audit.formulas).matches:
             return None
-        return plan
+        return plan, _reviewer(record["reviewer"]) if "reviewer" in record else ""
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -336,18 +357,13 @@ def _context(folder, audit):
 def review_pair(dxf, dwg, output, *, review=None, include_project=False):
     """可对人工另存后的一对文件重新核验，错误和差异仍作为真实输出保留。"""
     audit = inspect_pair(Path(dxf), Path(dwg))
-    if review is not None:
-        if not isinstance(review, dict) or review.keys() != {"audit_id", "model", "notes"}:
-            raise ValueError("请提供核验标识、模型与逐条意见。")
-        opinion = validate_review(audit, review["audit_id"], review["model"], review["notes"])
-    else:
-        opinion = None
-    plan = None
+    opinion = checked_feedback(audit, review) if review is not None else None
+    plan, reviewer = None, ""
     dxf, dwg = Path(dxf), Path(dwg)
     if include_project and dxf.parent == dwg.parent and (dxf.name, dwg.name) == (DRAWING_DXF, DRAWING_DWG):
-        plan = _context(dxf.parent, audit)
+        plan, reviewer = _context(dxf.parent, audit) or (None, "")
     with stage(output, "成品复核") as (folder, dest):
-        Report(audit, plan=plan, review=opinion).save(folder)
+        Report(audit, plan=plan, review=opinion, reviewer=reviewer).save(folder)
         if opinion:
             _dump(folder / "AI复核意见.json", asdict(opinion))
         if (audit.dxf_id, audit.dwg_id) != tuple(_fingerprint(p).hex() for p in (dxf, dwg)):

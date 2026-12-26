@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 from functools import partial
+from pathlib import Path
 
-from PySide6.QtWidgets import QDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QDialog, QFileDialog, QMenu, QMessageBox
 
 from desktop_style import button
 from drawing.millwork.assistant import batches, request_review, review_workspace
+from drawing.millwork.evidence import checked_feedback, read_feedback
 from drawing.millwork.inspection import inspect_pair
 from drawing.millwork.workflow import DRAWING_DWG, DRAWING_DXF, review_pair
 
@@ -27,7 +29,10 @@ class ReviewActions:
         self.control = button("AI 复核")
         menu = QMenu(self.control)
         menu.addAction("交给 MCP 客户端", self.prepare_workspace)
+        menu.addAction("导入 MCP 复核意见", self.open_feedback)
         menu.addAction("使用现有 AI 服务", self.request)
+        menu.addSeparator()
+        self.latest = menu.addAction("查看最近的逐项意见", self.preview)
         self.report = menu.addAction("打开最近的 AI 复核目录", self.browse)
         self.control.setMenu(menu)
         self.reset()
@@ -36,6 +41,9 @@ class ReviewActions:
         self.client.stop()
         self.product = None
         self.inflight = None
+        self.last_directory = None
+        self.last_review = None
+        self.latest.setEnabled(False)
         self.report.setEnabled(False)
 
     def browse(self):
@@ -62,7 +70,40 @@ class ReviewActions:
             w, review_workspace, w.product.folder, w.owner.output, caption="复制本次成品图并逐份校验…"
         ).run()
         if target:
+            self.last_directory = target
             Connection(w, target, review=True).exec()
+
+    def preview(self):
+        if self.last_review:
+            from .wood_feedback import FeedbackDialog
+
+            popup = FeedbackDialog(self.page, *self.last_review, preview=False)
+            popup.exec()
+            popup.deleteLater()
+
+    def open_feedback(self):
+        folder = self.last_directory or self.page.owner.output
+        path, _ = QFileDialog.getOpenFileName(
+            self.page, "选择 MCP 成果目录中的 AI复核意见.json", str(folder), "复核意见 (*.json)"
+        )
+        if path:
+            self.import_file(Path(path))
+
+    def import_file(self, path):
+        w = self.page
+        if not w.product:
+            return
+        try:
+            data = read_feedback(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(w, "无法读取复核意见", str(exc))
+            return
+        root = w.product.folder
+        files = root / DRAWING_DXF, root / DRAWING_DWG
+        audit = SaveJob(w, inspect_pair, *files, caption="检查原始成品与 MCP 意见是否对应…").run()
+        if audit:
+            self.last_directory = path.parent
+            self.save(data, files, w.owner.output, audit)
 
     def request(self):
         w = self.page
@@ -90,20 +131,38 @@ class ReviewActions:
         w.model_config = dialog.config
         dialog.deleteLater()
         if approved:
-            self.inflight = (root, files, w.owner.output)
+            self.inflight = (root, files, w.owner.output, audit)
             self.client.start(partial(request_review, consent=True), w.model_config, audit)
 
     def finish(self, review):
         w = self.page
         if not self.inflight or not w.product or w.product.folder != self.inflight[0]:
             return
-        _, files, out = self.inflight
+        _, files, out, audit = self.inflight
         self.inflight = None
+        self.save(review, files, out, audit)
+
+    def save(self, review, files, out, audit):
+        from .wood_feedback import FeedbackDialog
+
+        w = self.page
+        try:
+            opinion = checked_feedback(audit, review)
+        except ValueError as exc:
+            QMessageBox.warning(w, "意见与成品不匹配", str(exc))
+            return
+        popup = FeedbackDialog(w, audit, opinion)
+        approved = popup.exec() == QDialog.Accepted
+        popup.deleteLater()
+        if not approved:
+            return
         operation = partial(review_pair, *files, out, review=review, include_project=True)
         result = SaveJob(w, operation, caption="核对复核板号和图纸版本，写入独立报告…").run()
         if not result:
             return
         self.product = result
+        self.last_review = (audit, opinion)
+        self.latest.setEnabled(True)
         self.report.setEnabled(True)
         q = result.verification
         w.report.setText(

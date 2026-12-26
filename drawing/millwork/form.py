@@ -348,7 +348,9 @@ def load_form(path: Path):
     if path.suffix.lower() == ".docx":
         return _read_doc(data)
     if path.suffix.lower() == ".json":
-        return _data(json.loads(data.decode("utf-8-sig")))
+        from drawing.api.schema import decode
+
+        return _data(decode(data.removeprefix(b"\xef\xbb\xbf")))
     raise ValueError("请使用需求书 DOCX 或 JSON。")
 
 

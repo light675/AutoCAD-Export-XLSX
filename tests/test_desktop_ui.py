@@ -93,6 +93,20 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(len(page.editor.payload()["cabinets"]), 2)
         self.assertTrue(plan_house(page.editor.payload()).brief.ready)
 
+    def test_imported_form_is_tracked_until_intentional_edits(self):
+        from drawing.millwork.fields import example
+        from drawing.millwork.form import save_json
+
+        self.w.show_page(7)
+        page = self.w.wood
+        self.addCleanup(setattr, page, "dirty", False)
+        path = save_json(example(), self.root / "定稿.json")
+        page.drop_files([path])
+        self.assertEqual(page.source_form, path)
+        page.editor.widgets["title"].setText("在软件中修改需求")
+        self.assertIsNone(page.source_form)
+        self.assertTrue(page.dirty)
+
     def test_interview_requires_review_and_model_permission(self):
         from drawing.ai_transport import Config
         from drawing.millwork.interview import validate
@@ -131,6 +145,39 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(model.yes.isChecked())
         self.assertEqual(model.key.text(), "")
         self.assertFalse(model.send.isEnabled())
+
+    def test_feedback_dialog_repeated_cancel_accept_and_filter(self):
+        from PySide6.QtCore import Qt, QTimer
+        from PySide6.QtWidgets import QDialog
+
+        from drawing.millwork.evidence import audit_id, validate_review
+        from drawing.millwork.inspection import Measure, Reading, compare
+        from drawing.ui.wood_feedback import FeedbackDialog
+
+        left = Measure("G0001", "层板", 870, 505, 18, 3)
+        right = Measure("G0001", "层板", 872, 505, 18, 3)
+        back = Measure("G0002", "背板", 800, 920, 9, 2)
+        audit = compare(Reading([left, back]), Reading([right, back]))
+        audit.dxf_id, audit.dwg_id = "A", "B"
+        rows = [dict(code=p.code, conclusion="一致", reason="原话") for p in (left, back)]
+        review = validate_review(audit, audit_id(audit), "样例", rows)
+        for accept in (False, True, False, True):
+            view = FeedbackDialog(self.w, audit, review)
+            view.setAttribute(Qt.WA_DontShowOnScreen)
+            self.assertEqual(view.pending, 1)
+            self.assertEqual(view.table.rowCount(), 1)
+            self.assertIn("872", view.basis.toPlainText())
+            view.filter.setCurrentIndex(0)
+            self.assertEqual(view.table.rowCount(), 2)
+            view.search.setText("背板")
+            self.assertEqual(view.table.rowCount(), 1)
+            self.assertIn("背板", view.basis.toPlainText())
+            view.search.setText("找不到")
+            self.assertEqual(view.basis.toPlainText(), "")
+            QTimer.singleShot(1, view.accept if accept else view.reject)
+            self.assertEqual(view.exec(), QDialog.Accepted if accept else QDialog.Rejected)
+            view.deleteLater()
+            self.app.processEvents()
 
     def test_mcp_flags_and_correction_are_opt_in(self):
         import json

@@ -126,6 +126,13 @@ class Intake(unittest.TestCase):
         notes = local_notes("柜体 C01，宽1800\n柜体 C01，宽1800左右")
         self.assertNotIn("width", str(notes.draft()))
 
+    def test_duplicate_json_does_not_replace_confirmed_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "需求.json"
+            path.write_text('{"project":{"title":"初稿","title":"覆盖"}}', encoding="utf-8-sig")
+            with self.assertRaisesRegex(ValueError, "重复"):
+                load_form(path)
+
     def test_input_limits(self):
         for raw in ("", "a" * 1201, "a" * 12001, "\n".join(["柜体"] * 201), "柜体\x00 10"):
             with self.assertRaises(ValueError):

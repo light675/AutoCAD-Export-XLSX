@@ -135,7 +135,17 @@ class Workspace:
     def brief(self, name):
         if JOB.fullmatch(name):
             folder = self.job(name, {"需求草稿", "局部试画", "全屋出图"})
-            return _ordinary(folder / BRIEF)
+            structured = _ordinary(folder / BRIEF)
+            if name.startswith("需求草稿_"):
+                from drawing.millwork.brief import read
+                from drawing.millwork.form import load_form
+
+                word = _ordinary(folder / "需求书.docx")
+                if read(load_form(word)).digest != read(load_form(structured)).digest:
+                    raise ValueError(
+                        "草稿的 Word 和 JSON 已不一致。请将确认的版本复制到工作区第一层，按文件名重新检查和试画。"
+                    )
+            return structured
         return self.source(name, BRIEFS)
 
     def sample(self, name):

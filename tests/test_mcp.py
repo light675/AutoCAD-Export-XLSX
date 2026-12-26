@@ -198,6 +198,24 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await c.call_tool("apply_names", {**args, "confirmed": True})).is_error)
             self.assertEqual(len(list((self.root / FOLDER).iterdir())), 1)
 
+    async def test_changed_word_cannot_be_silently_ignored(self):
+        from drawing.millwork.form import save_form
+
+        draft = example()
+        async with self.client(allow_output=True, share_details=True) as c:
+            job = await self.call(c, "write_brief", brief=draft)
+            root = self.root / FOLDER / job["folder"]
+            doc = root / "需求书.docx"
+            updated = example()
+            updated["project"]["title"] = "新版本"
+            current = save_form(updated, self.root / "定稿.docx")
+            doc.write_bytes(current.read_bytes())
+            disagreement = await c.call_tool("check_brief", {"source": job["folder"]})
+            self.assertTrue(disagreement.is_error)
+            self.assertIn("不一致", str(disagreement.content))
+            separate = await self.call(c, "check_brief", source=current.name)
+            self.assertEqual(separate["brief"]["project"]["title"], "新版本")
+
     async def test_sample_and_edited_source(self):
         payload = example()
         async with self.client(allow_output=True, allow_dwg=True) as c:

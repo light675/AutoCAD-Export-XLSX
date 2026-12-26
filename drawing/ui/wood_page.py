@@ -50,6 +50,7 @@ class WoodPage(QWidget):
         self.owner = owner
         self.setObjectName("page")
         self.sample_dir = None
+        self.source_form = None
         self.product = None
         self.plan = None
         self.model_config = Config.environment()
@@ -69,6 +70,7 @@ class WoodPage(QWidget):
         more.addAction("导出空白 Word 需求书", lambda: self.export_form(blank=True))
         more.addAction("新建空白项目", lambda: self.replace(template()))
         more.addAction("从试画目录继续", self.resume)
+        more.addAction("打开成品继续复核", self.reopen)
         more.addAction("复核已有 DXF 与 DWG", self.recheck)
         more.addAction("更改输出目录", self.choose_output)
         more.addAction("AI 对话与 MCP 接入", self.ai_setup)
@@ -231,7 +233,7 @@ class WoodPage(QWidget):
     def invalidate(self):
         self.dirty = True
         self.ai_review.reset()
-        self.plan = self.product = self.sample_dir = None
+        self.plan = self.product = self.sample_dir = self.source_form = None
         self.preview.clear()
         self.final_view.clear()
         self._clear_confirmation()
@@ -275,11 +277,15 @@ class WoodPage(QWidget):
             QMessageBox.information(self, "导入需求书", "请只选择一份需求书或一个试画目录。")
             return
         path = Path(paths[0])
+        if path.name == "出图记录.json" or (path.is_dir() and (path / "出图记录.json").is_file()):
+            self.load_product(path if path.is_dir() else path.parent)
+            return
         if path.is_dir() or path.name in (RECEIPT, SAMPLE_PDF):
             self.restore(path if path.is_dir() else path.parent)
             return
         try:
-            self.replace(load_form(path))
+            if self.replace(load_form(path)):
+                self.source_form = path
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "无法导入需求", str(exc))
 
@@ -301,6 +307,7 @@ class WoodPage(QWidget):
         ).run()
         if result:
             if not blank:
+                self.source_form = result
                 self.dirty = False
             QMessageBox.information(self, "需求书已保存", str(result))
 
@@ -333,6 +340,9 @@ class WoodPage(QWidget):
         result = SaveJob(self, plan_house, self.editor.payload(), caption="核对尺寸、定位和柜体结构…").run()
         if result is None:
             return
+        self.display_plan(result)
+
+    def display_plan(self, result):
         self.plan = result
         ok = self.plan.brief.ready
         issues = self.plan.brief.issues
@@ -390,7 +400,13 @@ class WoodPage(QWidget):
             self.editor.locate(item.data(Qt.UserRole))
 
     def sample(self):
-        func = partial(make_sample, self.editor.payload(), self.owner.output, self.component.currentData())
+        func = partial(
+            make_sample,
+            self.editor.payload(),
+            self.owner.output,
+            self.component.currentData(),
+            source_form=self.source_form,
+        )
         job = SaveJob(self, func, caption="试画局部构件并重新读取图纸…", steps=True).run()
         if job:
             self.dirty = False
@@ -464,22 +480,42 @@ class WoodPage(QWidget):
             reviewer=self.reviewer.text(),
             confirmed=self.accept.isChecked(),
             resolve_origin=original,
+            source_form=self.source_form,
         )
         result = SaveJob(self, func, caption="核对确认码和试画版本…", steps=True).run()
         if result:
-            self._clear_confirmation()
-            self.ai_review.reset()
-            self.product = result
-            self.report.setText(f"{result.phase}    /    {result.count} 件板件")
-            q = result.verification
-            self.final_info.setText(
-                f"一致 {q['一致']} 条    差异 {q['差异']} 条    无法核验 {q['无法核验']} 处"
-            )
-            try:
-                self.final_view.set_pdf((result.folder / "全屋校对图.pdf").read_bytes())
-            except Exception:
-                self.final_view.clear("预览无法加载，请从成品目录打开 PDF。")
-            self.jump(3)
+            self.show_product(result)
+
+    def reopen(self):
+        name = QFileDialog.getExistingDirectory(
+            self, "选择包含出图记录的成品目录", _folder(self.owner.output)
+        )
+        if name:
+            self.load_product(Path(name))
+
+    def load_product(self, folder):
+        from drawing.millwork.archive import reopen_delivery
+
+        restored = SaveJob(self, reopen_delivery, folder, caption="核对成品图、需求版本和交付记录…").run()
+        if not restored:
+            return
+        plan, result = restored
+        if self.replace(plan.brief.data):
+            self.display_plan(plan)
+            self.show_product(result)
+
+    def show_product(self, result):
+        self._clear_confirmation()
+        self.ai_review.reset()
+        self.product = result
+        self.report.setText(f"{result.phase}    /    {result.count} 件板件")
+        q = result.verification
+        self.final_info.setText(f"一致 {q['一致']} 条    差异 {q['差异']} 条    无法核验 {q['无法核验']} 处")
+        try:
+            self.final_view.set_pdf((result.folder / "全屋校对图.pdf").read_bytes())
+        except Exception:
+            self.final_view.clear("预览无法加载，请从成品目录打开 PDF。")
+        self.jump(3)
 
     def recheck(self):
         directory = self.product.folder if self.product else self.owner.output

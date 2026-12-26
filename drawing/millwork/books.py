@@ -14,7 +14,7 @@ from openpyxl import Workbook, load_workbook
 import workbook_style as S
 from drawing.files import publish_copy
 
-from .evidence import Review, audit_id, measurements_for_review
+from .evidence import Review, audit_id
 from .inspection import TOLERANCE, Audit, Reading
 from .plan import Plan, fmt
 
@@ -258,16 +258,7 @@ class Report:
             )
 
     def opinions(self, book):
-        notes = self.notes
-        basis = measurements_for_review(self.audit)
-        rows = []
-        for r in self.audit.items:
-            n = notes[r.code]
-            result = "差异" if r.fields else "一致"
-            state = (
-                "需复核" if n.conclusion == "需复核" else ("结论冲突" if n.conclusion != result else "相符")
-            )
-            rows.append((r.code, result, n.conclusion, n.reason, basis[r.code], state))
+        rows = list(self.review.lines(self.audit))
         _table(
             book,
             "AI 复核",
