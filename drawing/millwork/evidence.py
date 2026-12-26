@@ -90,12 +90,12 @@ def read_feedback(path):
     return decode(file.read_bytes().removeprefix(b"\xef\xbb\xbf"))
 
 
-def validate_review(audit: Audit, identifier, model, notes) -> Review:
-    """检查每个板号都有明确意见。错误和差异保持独立，即使 AI 判断相反也不会被覆盖。"""
+def validate_notes(audit: Audit, identifier, model, notes, *, partial=False) -> Review:
+    """批次与最终报告执行相同的标识、字段、结论和理由校验。"""
     if identifier != audit_id(audit):
         raise ValueError("复核对象已变化，请重新读取实际 DWG 和 DXF。")
     model = _clean(model, "复核模型", 96)
-    if not isinstance(notes, list) or len(notes) != len(audit.items) or not notes:
+    if not isinstance(notes, list) or (not partial and len(notes) != len(audit.items)) or not notes:
         raise ValueError(f"请对全部 {len(audit.items)} 个板号逐项返回意见。")
     remaining = {i.code for i in audit.items}
     result = []
@@ -111,6 +111,11 @@ def validate_review(audit: Audit, identifier, model, notes) -> Review:
         reason = _clean(raw["reason"], "复核理由", 260)
         result.append(Note(code, raw["conclusion"], reason))
     return Review(identifier, model, tuple(sorted(result, key=lambda n: n.code)))
+
+
+def validate_review(audit: Audit, identifier, model, notes) -> Review:
+    """完整复核必须覆盖每个板号。模型判断不会改写原始差异。"""
+    return validate_notes(audit, identifier, model, notes)
 
 
 def evidence(audit: Audit, offset=0, limit=25, *, differences_only=False):

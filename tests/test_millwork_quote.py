@@ -112,6 +112,21 @@ class MillworkQuoteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "版本不同"):
             quote_delivery(self.input, self.output, brief_id="other")
 
+    def test_remeasure_supplements_missing_views_only(self):
+        self.record["summary"].pop("图面差异")
+        self.save()
+        self.assertEqual(quote_delivery(self.input, self.output).result.counts["pending"], 31)
+        completed = quote_delivery(self.input, self.output, measurement=self.audit)
+        self.assertEqual(completed.result.counts["pending"], 1)
+        self.assertTrue(any(row["问题类型"] == "已补充图面核验" for row in completed.result.issues))
+        self.record["summary"]["图面差异"] = 2
+        self.save()
+        blocked = quote_delivery(self.input, self.output, measurement=self.audit)
+        self.assertEqual(blocked.result.counts["pending"], 31)
+        self.audit.dwg_id = "other"
+        with self.assertRaisesRegex(ValueError, "同一对图纸"):
+            quote_delivery(self.input, self.output, measurement=self.audit)
+
     def test_changed_during_generation_is_never_published(self):
         def change(message):
             if "回读报价台账" in message:

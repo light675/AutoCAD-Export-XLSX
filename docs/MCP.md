@@ -53,7 +53,7 @@
 
 ## 工具清单
 
-全部授权时有 20 个工具。请以当前连接的工具列表为准。请求 JSON 不超过 2 MiB，单次回应不超过 256 KiB。结果过长时降低 `limit`。分页从 `offset=0` 开始，使用返回值中的总数、`more` 和截断标志检查覆盖范围。
+全部授权时有 21 个工具。请以当前连接的工具列表为准。请求 JSON 不超过 2 MiB，单次回应不超过 256 KiB。结果过长时降低 `limit`。分页从 `offset=0` 开始，使用返回值中的总数、`more` 和截断标志检查覆盖范围。
 
 ### 现有图纸、表格和模型
 
@@ -73,6 +73,13 @@
 5. 只有使用者本人明确同意并提供信息后才调用 `approve_and_draw`。字段为试画号 `sample`、`brief_id`、实际确认人 `reviewer`、`user_code` 字符串和布尔值 `confirmed=true`。需求或试画改变时必须重新试画。
 6. `measure_dwg` 使用成品 `job` 或同时提供 `dxf` 和 `dwg` 两个文件名。逐页读全板号。`inspect_piece` 按 `code` 取角点、厚度、三维中心、尺寸和铰链。`compare_views` 查图面变化，设 `differences_only=false` 可带出相符的尺寸标注。工具只对符合本程序 AX 图层及板号约定的成品做这组专门核验。
 7. `submit_dwg_review` 提交同一作业或文件对、`audit_id`、实际模型标识 `model` 和逐板号 `notes`。每项仅含 `code`、`conclusion` 和 `reason`。结论选“一致”“差异”或“需复核”，理由 1 至 260 字。每个板号恰好一次。权限不足、数量来源不清或证据互相矛盾时，请说明未核项目。实测与模型意见分列，图面问题请另行汇报。
+
+### 板号多时分批续接
+
+- 用 `stage_dwg_review` 分批保存意见，每批 1 至 80 条。提供同一组作业号或文件名、`audit_id`、`model` 和本批 `notes`。首次省略 `checkpoint`，随后始终附上最近一次返回的进度号。
+- 可在客户端断开后继续。重连同一目录，调用 `measure_dwg` 核实图纸，再用最近的进度号和 `notes=[]` 查询 `remaining`、`pending_codes` 和 `next_offset`。缺号列表最多展示 80 条。进度只返回编号和覆盖情况。
+- 把进度号交给使用者保存，保留全部「分批复核」目录。每批写入新目录，旧进度可用于退回某一批重新核对。图纸或模型变化、遗漏批次、重复板号会阻止合并。
+- `ready_to_submit` 为真后，用 `submit_dwg_review` 传入最后的 `checkpoint`，省略 `notes`。程序复测图纸后才生成正式报告。请勿将 `复核进度.json` 当作完整的 `AI复核意见.json` 导入。
 
 ## 不使用 MCP 时
 

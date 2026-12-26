@@ -66,7 +66,7 @@ class EstimateDialog(QDialog):
         box.addLayout(table)
         box.addWidget(label("米按板件长度计价，平方按长 × 宽计价。填 0 表示免费。", "detail", wrap=True))
         feedback = page.ai_review.last_review
-        if not verified(plan, job) or (feedback and not feedback[0].matches):
+        if not verified(plan, job, feedback[0] if feedback else None):
             status = "双路核验不完整或有差异，全部列为待核。"
         elif feedback:
             status = "超原板和 AI 有异议的板件先待核，暂不计入总价。"
