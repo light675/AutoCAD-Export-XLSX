@@ -101,6 +101,18 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.is_error, str(result.content)[:400])
         return result.structured_content
 
+    async def test_coordinates_require_explicit_detail_sharing(self):
+        for dwg in (True, False):
+            for details in (False, True):
+                async with self.client(allow_dwg=dwg, share_details=details) as c:
+                    names = {t.name for t in (await c.list_tools()).tools}
+                    self.assertEqual("measure_dwg" in names, dwg)
+                    self.assertEqual("compare_views" in names, dwg and details)
+                    self.assertEqual("inspect_piece" in names, dwg and details)
+                    self.assertEqual("query_entities" in names, details)
+                    self.assertNotIn("submit_dwg_review", names)
+                    self.assertNotIn("approve_and_draw", names)
+
     async def test_default_read_only(self):
         async with self.client() as c:
             tools = (await c.list_tools()).tools

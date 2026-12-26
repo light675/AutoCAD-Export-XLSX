@@ -48,9 +48,13 @@ def create_server(config: Workspace):
         ),
     )
 
-    def expose(title, *, writes=False, native=False):
+    def expose(title, *, writes=False, native=False, details=False):
         def register(func):
-            if (writes and not config.allow_output) or (native and not config.allow_dwg):
+            if (
+                (writes and not config.allow_output)
+                or (native and not config.allow_dwg)
+                or (details and not config.share_details)
+            ):
                 return func
 
             @wraps(func)
@@ -122,7 +126,7 @@ def main(argv=None):
     parser.add_argument("--workspace", type=Path, required=True, help="已存在的专用本机目录")
     parser.add_argument("--allow-output", action="store_true", help="允许新建成果文件")
     parser.add_argument("--allow-dwg", action="store_true", help="允许本机独立 CAD 作业")
-    parser.add_argument("--share-details", action="store_true", help="允许返回图层、板名及需求原文")
+    parser.add_argument("--share-details", action="store_true", help="允许查阅图层、图元坐标、板名及需求原文")
     args = parser.parse_args(argv)
     try:
         config = Workspace(args.workspace, args.allow_output, args.allow_dwg, args.share_details)

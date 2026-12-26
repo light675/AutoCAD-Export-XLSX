@@ -24,7 +24,7 @@ class Connection(QDialog):
         box.addWidget(label("连接支持 MCP 的 AI 客户端", "h2"))
         box.addWidget(
             label(
-                "已准备两份图纸副本。复核须允许本机 DWG 处理，保存报告还需允许新建成果。如需核对板名，请同时允许返回详情。"
+                "已准备两份图纸副本。复核须允许本机 DWG 处理，保存报告还需允许新建成果。如需核对板名、实体坐标和图面，请同时允许返回详情。"
                 if review
                 else "选择一个专用文件夹，只放本次愿意给 AI 使用的资料。客户端按需启动本机程序，不需要开放网络端口。",
                 "detail",
