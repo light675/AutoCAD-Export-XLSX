@@ -8,6 +8,8 @@ from drawing.cabinet.checks import Options, check_assembly
 from drawing.cabinet.exchange import from_payload, read_model, to_payload
 from drawing.cabinet.layout import Design, build
 from drawing.cabinet.report import export_workbook as export_cabinet
+from drawing.naming.offline import LocalModel
+from drawing.naming.offline import infer as local_suggestions
 from drawing.naming.provider import Config as ModelConfig
 from drawing.naming.provider import request_names, safe_rows
 from drawing.naming.save import write_names
@@ -33,6 +35,8 @@ __all__ = [
     "build",
     "export_cabinet",
     "ModelConfig",
+    "LocalModel",
+    "local_suggestions",
     "request_names",
     "safe_rows",
     "write_names",

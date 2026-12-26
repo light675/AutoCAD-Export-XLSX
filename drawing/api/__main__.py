@@ -10,6 +10,7 @@ import multiprocessing
 import os
 import sys
 
+from drawing.naming.offline import LocalModel
 from drawing.naming.provider import Config
 
 from .server import DEFAULT_PORT, Service
@@ -19,7 +20,9 @@ def serve(argv=None):
     parser = argparse.ArgumentParser(description="图纸出表本机服务，仅监听 127.0.0.1。")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--timeout", type=int, default=300, help="单次请求处理秒数，最大 1800。")
-    parser.add_argument("--allow-ai", action="store_true", help="允许单独提交已确认的模型建议请求。")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--offline-ai", action="store_true", help="允许在本机 CPU 用已准备的离线包补名。")
+    modes.add_argument("--allow-ai", action="store_true", help="允许单独提交已确认的模型建议请求。")
     args = parser.parse_args(argv)
     token = os.getenv("CAD_EXPORT_API_TOKEN")
     if not token:
@@ -28,6 +31,8 @@ def serve(argv=None):
         return 2
     try:
         ai = Config.environment() if args.allow_ai else None
+        if args.offline_ai:
+            ai = LocalModel.environment()
         with Service(args.port, token=token, model=ai, timeout=args.timeout) as service:
             if sys.stdout:
                 print(f"本机接口已启动 {service.url} ，Ctrl+C 关闭。", flush=True)

@@ -44,6 +44,8 @@ class NamePage(QWidget):
         self.outer = layout(self, vertical=True, margin=(22, 18, 22, 16), gap=11)
         header = layout()
         header.addWidget(label("智能补名", "heading"))
+        self.local_folder = None
+        self.local_mode = None
         self.method = label("本地分析", "tag")
         header.addWidget(self.method)
         header.addStretch()
@@ -312,8 +314,24 @@ class NamePage(QWidget):
         if not rows:
             QMessageBox.information(self, "无需请求", "当前范围内没有未采纳且可供 AI 判断的行。")
             return
-        dialog = ProviderDialog(self, rows, self.config, selected)
-        if dialog.exec() == QDialog.Accepted:
+        dialog = ProviderDialog(
+            self, rows, self.config, selected, folder=self.local_folder, offline=self.local_mode
+        )
+        accepted = dialog.exec() == QDialog.Accepted
+        self.local_folder = dialog.files.folder
+        self.local_mode = dialog.local_inference
+        dialog.deleteLater()
+        if not accepted:
+            return
+        if self.local_mode:
+            from drawing.naming.offline import infer
+
+            from .local_files import Operation
+
+            result = Operation(self, "本机 AI 补名", infer, self.local_folder, dialog.selected).run()
+            if result is not None:
+                self.ai_complete(result)
+        else:
             self.config = dialog.config
             self.remote.start(request_prepared, self.config, dialog.selected)
 

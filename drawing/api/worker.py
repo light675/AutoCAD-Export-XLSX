@@ -10,8 +10,10 @@ import multiprocessing
 import os
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 
+from drawing.naming.offline import LocalModel
 from drawing.naming.provider import ProviderError
 
 from .protocol import dispatch
@@ -67,6 +69,11 @@ def isolated(route, payload, model, cancel, timeout, workdir=None):
     ) as directory:
         root = Path(directory)
         (root / "request.json").write_bytes(payload)
+        stopping = None
+        if isinstance(model, LocalModel):
+            # 先给推理进程退出并清理文件的机会，再采用通用的超时回收。
+            stopping = context.Event()
+            model = replace(model, stop_event=stopping)
         child = context.Process(target=_process, args=(route, root, model), daemon=True)
         child.start()
         try:
@@ -87,6 +94,9 @@ def isolated(route, payload, model, cancel, timeout, workdir=None):
                 return failure(500, "处理进程意外结束或返回内容过大。")
             return int((root / "status").read_text(encoding="ascii")), reply.read_bytes()
         finally:
+            if stopping is not None and child.is_alive():
+                stopping.set()
+                child.join(3)
             if child.is_alive():
                 child.terminate()
                 child.join(2)

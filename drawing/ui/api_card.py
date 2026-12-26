@@ -8,7 +8,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QLineEdit, QMessageBox, QWidget
 
-from desktop_style import button, field, label, labeled, layout
+from desktop_style import Choice, button, field, label, labeled, layout
 
 
 class ApiCard(QWidget):
@@ -38,8 +38,16 @@ class ApiCard(QWidget):
         address.addLayout(labeled("本机服务地址", self.url), 1)
         address.addWidget(self.power, 0, Qt.AlignBottom)
         panel.addLayout(address)
-        self.ai = QCheckBox("同时允许本机客户端请求 AI 建议（使用环境变量中的模型设置）")
-        panel.addWidget(self.ai)
+        modes = layout(gap=7)
+        self.ai = QCheckBox("同时允许客户端请求 AI 补名")
+        modes.addWidget(self.ai)
+        self.mode = Choice()
+        self.mode.addItems(["本机模型包", "已有服务 · 读取环境变量"])
+        self.mode.setEnabled(False)
+        self.ai.toggled.connect(self.mode.setEnabled)
+        modes.addWidget(self.mode)
+        modes.addStretch()
+        panel.addLayout(modes)
         self.auth = QWidget()
         block = layout(self.auth, vertical=True, gap=8)
         token = layout()
@@ -71,18 +79,25 @@ class ApiCard(QWidget):
             self.stop()
             return
         from drawing.api.server import Service
+        from drawing.naming.offline import LocalModel
         from drawing.naming.provider import Config
 
         try:
             if not self.port.text().isascii() or not self.port.text().isdigit():
                 raise ValueError("请填写本机端口，填 0 可自动分配。")
-            model = Config.environment() if self.ai.isChecked() else None
-            if model:
-                model.endpoint()
-                message = (
-                    f"本次接口允许持有令牌的程序向 {model.base_url} 请求模型 {model.model}。"
-                    "只允许已确认的行号、尺寸、件数和固定提示词。远程模型可能计费。继续吗？"
-                )
+            model = None
+            if self.ai.isChecked():
+                if self.mode.currentIndex() == 0:
+                    model = LocalModel.environment()
+                    model.validate()
+                    message = "本次允许持有令牌的程序调用本机 Qwen3 模型。仅处理确认过的行号、尺寸、件数和固定线索。继续吗？"
+                else:
+                    model = Config.environment()
+                    model.endpoint()
+                    message = (
+                        f"本次接口允许持有令牌的程序向 {model.base_url} 请求模型 {model.model}。"
+                        "只允许已确认的行号、尺寸、件数和固定提示词。远程模型可能计费。继续吗？"
+                    )
                 if (
                     QMessageBox.question(
                         self, "启用模型请求", message, QMessageBox.Yes | QMessageBox.No, QMessageBox.No
@@ -102,6 +117,7 @@ class ApiCard(QWidget):
         self.key.setText(self.service.token)
         self.port.setEnabled(False)
         self.ai.setEnabled(False)
+        self.mode.setEnabled(False)
         self.power.setText("停止接口")
         self.auth.show()
         self.tip.setText(

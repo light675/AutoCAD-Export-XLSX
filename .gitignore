@@ -61,3 +61,9 @@ ocr_models/
 *.xlsm
 *.jsonl
 local-config.json
+
+# 可选本机模型与推理组件
+*.gguf
+*.ggml
+*.dll
+离线补名/

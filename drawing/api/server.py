@@ -12,6 +12,7 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from drawing.naming.offline import LocalModel
 from drawing.naming.provider import Config
 
 from .protocol import POST_ROUTES, health
@@ -182,7 +183,13 @@ class Service:
     """在 CLI 或 Qt 中显式启动，退出调用方时关闭，不注册系统服务。"""
 
     def __init__(
-        self, port=DEFAULT_PORT, *, token=None, model: Config | None = None, timeout=300, workdir=None
+        self,
+        port=DEFAULT_PORT,
+        *,
+        token=None,
+        model: Config | LocalModel | None = None,
+        timeout=300,
+        workdir=None,
     ):
         if type(port) is not int or port != 0 and not 1024 <= port <= 65535:
             raise ValueError("请选择 1024 至 65535 的本机端口，或用 0 自动分配。")
@@ -192,7 +199,9 @@ class Service:
             token = secrets.token_urlsafe(32)
         if not isinstance(token, str) or not re.fullmatch(r"[a-zA-Z0-9._~-]{24,180}", token):
             raise ValueError("本机令牌应为 24 至 180 个 URL 安全字符。")
-        if model:
+        if isinstance(model, LocalModel):
+            model.validate()
+        elif model:
             model.endpoint()
         self.token = token
         self.port = port

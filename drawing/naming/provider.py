@@ -111,11 +111,11 @@ def safe_rows(items: list[Item]) -> list[dict]:
                 "hints": safe_hints(item.raw, item.notes, item.layer, item.material),
             }
         )
-    _validate_rows(result)
+    validate_rows(result)
     return result
 
 
-def _validate_rows(rows):
+def validate_rows(rows):
     """请求发出前再核对一次预览字段，不信任自行构造的请求。"""
     ids = set()
     for row in rows:
@@ -288,7 +288,7 @@ def request_prepared(config: Config, rows: list[dict]) -> dict[str, Suggestion]:
     config.endpoint()
     if len(rows) > MAX_REQUESTS * config.batch:
         raise ProviderError("所选行过多，请缩小范围后再试。")
-    _validate_rows(rows)
+    validate_rows(rows)
     result = {}
     for i in range(0, len(rows), config.batch):
         result.update(_post(config, rows[i : i + config.batch]))

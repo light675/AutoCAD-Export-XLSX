@@ -14,6 +14,7 @@ from drawing.cabinet.checks import Options, check_assembly
 from drawing.cabinet.layout import Design, build
 from drawing.cabinet.report import export_workbook
 from drawing.cabinet.tryfit import JOINTS
+from drawing.naming.offline import LocalModel
 from drawing.naming.provider import Config, request_prepared, safe_rows
 from drawing.naming.save import write_names
 from drawing.naming.source import inspect_table
@@ -46,12 +47,13 @@ POST_ROUTES = {
 }
 
 
-def health(model: Config | None = None):
+def health(model: Config | LocalModel | None = None):
     return {
         "version": VERSION,
         "api_version": 1,
         "max_file_bytes": MAX_FILE,
         "ai_enabled": model is not None,
+        "ai_mode": "offline" if isinstance(model, LocalModel) else "service" if model else "disabled",
         "ocr_files_present": all((model_dir() / name).is_file() for name in CHECKSUMS),
         "extensions": sorted(SOURCE),
         "routes": sorted(POST_ROUTES),
@@ -142,7 +144,7 @@ def _suggest(data, model):
     rows = data["rows"]
     if not isinstance(rows, list) or not 1 <= len(rows) <= 24:
         raise Invalid("模型请求应包含 1 到 24 个已预览的行。")
-    proposals = request_prepared(model, rows)
+    proposals = model.suggest(rows) if isinstance(model, LocalModel) else request_prepared(model, rows)
     return {
         "suggestions": [asdict(s) for s in proposals.values()],
         "unresolved": [r["id"] for r in rows if r["id"] not in proposals],
@@ -205,7 +207,7 @@ def _cabinet(data, root):
     return response
 
 
-def dispatch(route: str, data: dict, root: Path, model: Config | None = None):
+def dispatch(route: str, data: dict, root: Path, model: Config | LocalModel | None = None):
     """root 为本请求独有的临时目录。数据结果只包含内容，不返回服务器本机路径。"""
     if route == "/v1/names/suggest":
         return _suggest(data, model)
