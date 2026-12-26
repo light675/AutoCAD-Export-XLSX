@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 from .context import link_titles
+from .group_codes import link_group_codes
 from .pages import frames
 from .rows import readings, without_fragments
 from .types import MAX_TOTAL_BOXES, Progress, ScanPage, ScanSettings
@@ -26,6 +27,7 @@ def append_page(tables, page: ScanPage, threshold: float = 0.85) -> None:
     entries = readings(words)
     if page.dividers is not None:
         link_titles(entries, page.dividers)
+        link_group_codes(entries, page.dividers)
     for n, entry in enumerate(entries, 1):
         anchor = f"P{page.number:03d}-{n:04d}"
         score = entry.confidence
@@ -34,7 +36,8 @@ def append_page(tables, page: ScanPage, threshold: float = 0.85) -> None:
         warning = "，".join(filter(None, ["低置信度" if low_score else "", entry.warning]))
         links = [f"P{page.number:03d}-{i:04d}" for i in entry.context]
         if links:
-            hint = f"{entry.inferred}参考上方标注，需核对 " + "、".join(links)
+            source = "同组编号与小计" if entry.inferred == "合并编号" else "上方标注"
+            hint = f"{entry.inferred}参考{source}，需核对 " + "、".join(links)
             warning = "，".join(filter(None, [warning, hint]))
         evidence = {"定位号": anchor, "页码": page.number}
         tables.ocr_lines.append(

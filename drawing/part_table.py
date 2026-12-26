@@ -100,6 +100,12 @@ def locate(sheet: Sheet):
                 and {"部件名称", "部件编号", "规格"} & {f.key for f in fields.values()}
                 and "部件名称" not in {f.key for f in secondary.values()}
             ):
+                for start, parent in fields.items():
+                    if parent.key == "规格" and parent.unit:
+                        for i in range(start, start + 3):
+                            axis = secondary.get(i)
+                            if axis and axis.key in DIMS and not axis.unit:
+                                secondary[i] = Field(axis.key, parent.unit)
                 fields = {idx: f for idx, f in fields.items() if f.key != "规格"}
                 fields.update(secondary)
                 offset = 2
@@ -139,5 +145,5 @@ def row_data(sheet: Sheet, row: int, fields):
         elif key not in result:
             result[key] = field.format(text)
     if "规格" in result:
-        expand_spec(result)
+        expand_spec(result, unit=next((field.unit for field in fields.values() if field.key == "规格"), ""))
     return result

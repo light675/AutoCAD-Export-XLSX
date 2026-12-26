@@ -213,7 +213,7 @@ def parse_qty(num_str: str | None, cn_str: str | None) -> tuple[int | float, str
     return (int(qty) if float(qty).is_integer() else qty), source
 
 
-def dimension_values(raw: list[str]) -> list[float]:
+def dimension_values(raw: list[str], *, default_unit: str = "") -> list[float]:
     units = [re.search(_UNIT, s) for s in raw]
     scales = {"m": 1000, "米": 1000, "cm": 10, "厘米": 10, "公分": 10}
     # 120×60×1.8cm 表示三边共用一个单位。逐边标注时未标的一边仍按毫米处理。
@@ -221,16 +221,18 @@ def dimension_values(raw: list[str]) -> list[float]:
     dims = []
     for part, unit in zip(raw, units):
         u = unit or common
-        value = float(re.search(_VALUE, part.replace(",", ""))[0]) * (scales.get(u[0], 1) if u else 1)
+        value = float(re.search(_VALUE, part.replace(",", ""))[0]) * (
+            scales.get(u[0] if u else default_unit, 1)
+        )
         if not math.isfinite(value) or value <= 0 or round(value, 6) == 0:
             raise ValueError("尺寸无效")
         dims.append(value)
     return dims
 
 
-def dimensions(match: re.Match) -> tuple[float, float, float]:
+def dimensions(match: re.Match, *, unit: str = "") -> tuple[float, float, float]:
     raw = [match[k].lower() for k in ("first", "second", "third")]
-    dims = dimension_values(raw)
+    dims = dimension_values(raw, default_unit=unit)
     # 仅在三轴均明确时重排。常见的长、宽、高等其他标注保持原顺序。
     axes = [re.sub(r"[^长宽厚lwt]", "", re.sub(_UNIT, "", s)) for s in raw]
     axes = [{"长": "l", "宽": "w", "厚": "t"}.get(a, a) for a in axes]
@@ -239,14 +241,14 @@ def dimensions(match: re.Match) -> tuple[float, float, float]:
     return dims[0], dims[1], dims[2]
 
 
-def join_thickness(text: str) -> str:
+def join_thickness(text: str, *, unit: str = "") -> str:
     """只有明确、紧邻的厚度可组成三项规格。末尾的厚度单位不可反推前两项的单位。"""
     if "厚" not in text or FORMULA_RE.search(text):
         return text
 
     def convert(m):
         try:
-            a, b = dimension_values([m[k].lower() for k in ("first", "second")])
+            a, b = dimension_values([m[k].lower() for k in ("first", "second")], default_unit=unit)
         except ValueError:
             return m[0]
         return f"{numeric_text(a)}mm×{numeric_text(b)}mm×{m['prefix'] or m['suffix']}"
@@ -254,7 +256,7 @@ def join_thickness(text: str) -> str:
     return _SEPARATE_THICKNESS.sub(convert, text)
 
 
-def dimension_pair(line: str) -> dict | None:
+def dimension_pair(line: str, *, unit: str = "") -> dict | None:
     """只提取独立二项标注的数值，不推测第三边、方向或缺省数量。"""
     text = normalize_text(line)
     if FORMULA_RE.search(text) or _SEPARATE_THICKNESS.search(text):
@@ -271,7 +273,7 @@ def dimension_pair(line: str) -> dict | None:
     ):
         return None
     try:
-        a, b = dimension_values([match[k].lower() for k in ("first", "second")])
+        a, b = dimension_values([match[k].lower() for k in ("first", "second")], default_unit=unit)
         qty = parse_qty(match["count"], match["pieces"])[0] if match["count"] or match["pieces"] else ""
     except ValueError:
         return None

@@ -82,17 +82,17 @@ def _key(text: str) -> str:
     return re.sub(r"[\s_()【】\[\]]", "", normalize_text(text).casefold())
 
 
-def expand_spec(row: dict):
+def expand_spec(row: dict, *, unit: str = ""):
     """接受完整三维规格。与分列尺寸或数量矛盾时保留两种原值并交给人核对。"""
     raw = row.get("规格")
     if not raw:
         return
-    spec = join_thickness(normalize_text(raw).strip())
+    spec = join_thickness(normalize_text(raw).strip(), unit=unit)
     match = FORMULA_RE.fullmatch(spec)
     try:
         if not match:
             raise ValueError("核对规格")
-        dims = dimensions(match)
+        dims = dimensions(match, unit=unit)
         for key, value in zip(("长(mm)", "宽(mm)", "厚(mm)"), dims):
             if row.get(key):
                 existing = number(row[key], dim=True)

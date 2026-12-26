@@ -12,7 +12,22 @@ from quote_data import ALIASES, _key
 
 DIMS = ("长(mm)", "宽(mm)", "厚(mm)")
 EXTRA = {
-    "部件名称": ("板件名", "部件名", "零件名", "构件名称", "板名", "零部件名称", "品项", "part", "item name"),
+    "部件名称": (
+        "板件名",
+        "部件名",
+        "零件名",
+        "构件名称",
+        "板名",
+        "零部件名称",
+        "品项",
+        "part",
+        "item name",
+        "产品/项目",
+        "品名/规格名称",
+        "产品项目",
+        "板件/名称",
+        "部件/项目",
+    ),
     "部件编号": ("代号", "图纸编号", "构件编号", "部件号", "板号", "板件号", "零件号", "part id"),
     "长(mm)": ("长边", "长边mm", "板长", "成品长", "下料长", "宽(X)", "X尺寸"),
     "宽(mm)": ("短边", "短边mm", "板宽", "成品宽", "下料宽", "高(Y)", "Y尺寸"),
@@ -24,6 +39,9 @@ EXTRA = {
         "框内文字备注",
         "工艺标签",
         "加工说明",
+        "工艺与核对事项",
+        "备注/状态",
+        "加工工艺",
         "工艺说明",
         "说明",
         "加工备注",
@@ -53,7 +71,11 @@ class Field:
     unit: str = ""
 
     def format(self, value: str) -> str:
-        if self.unit and re.fullmatch(r"[+-]?\d+(?:\.\d+)?", value):
+        if (
+            self.key in DIMS
+            and self.unit
+            and re.fullmatch(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", value)
+        ):
             return value + self.unit
         return value
 
@@ -61,7 +83,7 @@ class Field:
 def identify(label) -> Field | None:
     cleaned = _key(str(label or "")).strip("：:·-")
     match = UNIT_RE.fullmatch(cleaned)
-    if match and LABELS.get(match[1]) in DIMS:
+    if match and LABELS.get(match[1]) in (*DIMS, "规格"):
         return Field(LABELS[match[1]], match[2])
     key = LABELS.get(cleaned)
     return Field(key) if key else None

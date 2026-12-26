@@ -211,6 +211,12 @@ def horizontal_dividers(gray: np.ndarray) -> list[tuple[int, int, int]] | None:
     if np.median(gray[::8, ::8]) < 100:
         gray = cv2.bitwise_not(gray)
     mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
+    # 浅灰打印线在 Otsu 全局阈值之外。以局部竖向明暗差找回细线，保留深色实线。
+    if w >= 300:
+        faint = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 11)))
+        cv2.threshold(faint, 18, 255, cv2.THRESH_BINARY, dst=faint)
+        cv2.bitwise_or(mask, faint, dst=mask)
+        del faint
     length = max(45, min(160, w // 28))
     ink = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (length, 1)))
     contours, _ = cv2.findContours(ink, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)

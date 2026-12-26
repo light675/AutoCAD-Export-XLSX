@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from statistics import median
 
 from cutlist_parser import dimension_pair, normalize_text, parse_block_cutlist
-from drawing.columns import DIMS, Field, dimension_header, identify
+from drawing.columns import DIMS
 from quote_data import expand_spec, number
 
 from .columns import sections
+from .header import boundaries, column_index, combine_headers, header_warning
 from .spacing import merged_quantities
 from .types import Word
 
@@ -91,23 +92,9 @@ def lines(words: list[Word]) -> list[list[Word]]:
     return [sorted(row, key=lambda w: w.cx) for row in sorted(groups + upright, key=lambda g: g[0].cy)]
 
 
-def _boundaries(row):
-    result = []
-    for word, field in zip(row, (identify(w.text) for w in row)):
-        if field:
-            result.append((word.cx, field))
-        else:
-            # 未知表头占据的位置仍然保留，避免单价或序号被误当成数量。
-            result.append((word.cx, Field("")))
-    keys = [field.key for _, field in result if field.key]
-    if not dimension_header(keys) or len(keys) != len(set(keys)):
-        return None
-    return result
-
-
 def read_single_row(row: list[Word], labels: list[Word]) -> Reading:
     """局部框选保留原图坐标，可对照同页可见表头再解析一次。"""
-    if labels and len(row) > 1 and (header := _boundaries(labels)):
+    if labels and len(row) > 1 and (header := boundaries(labels)):
         result = _structured(row, header)
         if result:
             return result
@@ -118,7 +105,7 @@ def _cells(words, header):
     entries = defaultdict(list)
     columns = [center for center, _ in header]
     for w in words:
-        index = min(range(len(columns)), key=lambda i: abs(columns[i] - w.cx))
+        index = column_index(w, columns, header)
         center, field = header[index]
         if not field.key:
             continue
@@ -136,12 +123,13 @@ def _structured(row: list[Word], header) -> Reading | None:
     if fields.get("部件名称", "") in ("合计", "总计", "小计", "汇总"):
         return None
     if "规格" in fields:
-        expand_spec(fields)
+        unit = next((field.unit for _, field in header if field.key == "规格"), "")
+        expand_spec(fields, unit=unit)
     dims = [number(fields.get(k), dim=True) for k in DIMS]
     # 不能凭一串数字猜一行，至少存在两边或一个明确的规格。
     if sum(v is not None for v in dims) < 2:
-        if "规格" in fields and dimension_pair(fields["规格"]):
-            return Reading(row, "二项标注", [], "缺少第三边", dimension_pair(fields["规格"]))
+        if "规格" in fields and (pair := dimension_pair(fields["规格"], unit=unit)):
+            return Reading(row, "二项标注", [], "缺少第三边", pair)
         return None
     needs = []
     for k, v in zip(DIMS, dims):
@@ -201,14 +189,14 @@ def _read_column(group: list[list[Word]]) -> list[Reading]:
     header = None
     previous = 0.0
     result = []
-    for row in group:
+    for row in combine_headers(group):
         height = median(w.height for w in row)
         mid = median(w.cy for w in row)
-        titles = _boundaries(row)
+        titles = boundaries(row)
         if titles:
             header = titles
             previous = mid
-            result.append(Reading(row, "表头", []))
+            result.append(Reading(row, "表头", [], header_warning(row)))
             continue
         if len(row) > 1 and header and mid - previous <= height * 4.5:
             structured = _structured(row, header)
