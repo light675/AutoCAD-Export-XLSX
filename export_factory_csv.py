@@ -33,6 +33,7 @@ from cutlist_parser import (
     parse_flags,
     parse_valid_date,
 )
+from drawing.reports import EXTRA_REPORTS
 from dxf_reader import (
     FRAME_LAYERS,
     PROCESS_LAYERS,
@@ -528,6 +529,9 @@ class ExportTables:
     references: list[dict] = field(default_factory=list)
     texts: list[dict] = field(default_factory=list)
     pairs: list[dict] = field(default_factory=list)
+    ocr_pages: list[dict] = field(default_factory=list)
+    ocr_lines: list[dict] = field(default_factory=list)
+    ocr_cells: list[dict] = field(default_factory=list)
 
     @property
     def outside(self):
@@ -1141,7 +1145,8 @@ REPORTS = [
 
 def numbered_reports():
     """10 已分配给原生表，扩展清单从 11 起编号。"""
-    for number, (key, title, columns) in enumerate(REPORTS, 1):
+    reports = [*REPORTS, *(report.csv() for report in EXTRA_REPORTS)]
+    for number, (key, title, columns) in enumerate(reports, 1):
         yield number if number < 10 else number + 1, key, title, columns
 
 

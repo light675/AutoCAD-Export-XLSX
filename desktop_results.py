@@ -141,6 +141,9 @@ class Results(QWidget):
         self.selector.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.selector.currentIndexChanged.connect(self.choose)
         tools.addWidget(self.selector, 1)
+        self.review_scan = button("对照原图", self.open_scan, "flat", "search")
+        self.review_scan.hide()
+        tools.addWidget(self.review_scan)
         self.folder = button("打开目录", self.open_folder, "", "folder")
         self.book = button("打开 Excel", self.open_book, "primary", "sheet")
         tools.addWidget(self.folder)
@@ -295,6 +298,7 @@ class Results(QWidget):
         self.success.setVisible(not failed)
         self.folder.setEnabled(not failed)
         self.book.setEnabled(not failed)
+        self.review_scan.setVisible(not failed and bool(result.counts.get("ocr_pages")))
         if failed:
             self.failure_message.setText(result)
             return
@@ -312,6 +316,8 @@ class Results(QWidget):
                 text = "暂无计入行"
             self.quote_status.setText(text)
             self.quote_status.show()
+        elif stats.get("ocr_pages"):
+            first, last = ("扫描页数", "ocr_pages"), ("文字框", "ocr_cells")
         elif stats["index"] or stats["materials"]:
             first, last = ("图纸目录", "index"), ("材料条目", "materials")
         else:
@@ -449,6 +455,12 @@ class Results(QWidget):
 
     def copy(self):
         QApplication.clipboard().setText(self.detail.toPlainText())
+
+    def open_scan(self):
+        if self.current:
+            from drawing.ui.scan_review import show_review
+
+            show_review(self, self.current, getattr(self, "project", None))
 
     def open_book(self):
         if self.current:

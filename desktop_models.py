@@ -12,8 +12,10 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from drawing.scans.types import SCAN_SUFFIXES, ScanSettings
+
 APP_TITLE = "图纸出表"
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 DEMO_NAME = "样例 · 客厅柜.dxf"
 PROFILE_FIELDS = ("company", "contact", "company_phone", "company_address", "logo")
 PRICE_UNITS = ("平方", "米", "件", "套")
@@ -39,8 +41,10 @@ class Project:
     save_csv: bool = True
     sheet_size: tuple[float, float] | None = None
     prices: dict[str, float] = field(default_factory=dict)
+    scan: ScanSettings = field(default_factory=ScanSettings)
 
     def validate(self):
+        self.scan.validate()
         if self.unit not in ("mm", "cm", "m", "in"):
             raise ValueError("图纸坐标单位无效。")
         if self.sheet_size is not None:
@@ -113,7 +117,7 @@ def source_paths(paths):
                 good.extend(items)
             elif path.suffix.lower() in (".dwg", ".dwf", ".dwfx"):
                 warnings.append(f"{path.name} 需要从 CAD 源图另存为 DXF，修改后缀无效。")
-            elif path.suffix.lower() not in (".dxf", ".csv") or not path.is_file():
+            elif path.suffix.lower() not in {".dxf", ".csv", *SCAN_SUFFIXES} or not path.is_file():
                 warnings.append(f"跳过无法读取或格式不支持的文件 {path.name}。")
             else:
                 good.append(path)

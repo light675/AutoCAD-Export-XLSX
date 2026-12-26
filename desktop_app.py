@@ -54,7 +54,8 @@ def help_dialog(owner):
     browser.setHtml("""
         <h3>第一次使用</h3>
         <p>点击「试用样例」再点「检查并导出」，即可生成一张演示 DXF 和对应工作簿。正式使用时移除样例，再添加自己的文件。</p>
-        <p>支持可编辑文字的 DXF、下料 CSV。DWG、DWF 和 DWFx 请从原始 CAD 源图另存为 DXF。扫描图片和已转曲的文字无法直接识别。</p>
+        <p>支持 DXF、下料 CSV、PDF 和扫描图片。DWG、DWF 和 DWFx 请从原始 CAD 源图另存为 DXF。转曲文字可以先输出为高清 PDF，再使用离线 OCR。</p>
+        <p>扫描件只生成待核明细。在核查结果中点击「对照原图」，可修正名称、尺寸和数量并保存复核版。原图和初次导出的文件保持不变。</p>
         <h3>填写资料和价格</h3>
         <p>公司与客户资料选填，本次填写内容用于同批所有文件。不同客户请分批导出。客户名称留空时读取图纸标注。
         「记住公司资料」只在本机保存公司栏和标志路径，取消勾选即可删除。请妥善保管生成的文件。</p>
@@ -80,7 +81,7 @@ def help_dialog(owner):
 class Window(QMainWindow):
     def __init__(self, output=None, profile=None, *, load_company=True):
         super().__init__()
-        self.setWindowTitle(APP_TITLE + "  ·  DXF 转 Excel")
+        self.setWindowTitle(APP_TITLE + "  ·  智能图纸解析")
         self.setMinimumSize(790, 420)
         self.setAcceptDrops(True)
         screen = QApplication.primaryScreen().availableGeometry()
@@ -116,7 +117,7 @@ class Window(QMainWindow):
         logo.addWidget(mark)
         brand_text = layout(vertical=True, gap=1)
         brand_text.addWidget(label(APP_TITLE, "brand"))
-        brand_text.addWidget(label("DXF / EXCEL", "brandSub"))
+        brand_text.addWidget(label("CAD  /  OCR  /  3D", "brandSub"))
         logo.addLayout(brand_text)
         logo.addStretch()
         nav.addLayout(logo)
@@ -316,6 +317,7 @@ class Window(QMainWindow):
         self.scroll.verticalScrollBar().setValue(0)
         for i in range(len(self.sources.files)):
             self.sources.status(i, "排队中")
+        self.results.project = project
         self.jobs.start(self.sources.files, self.output, project)
 
     def set_busy(self, state):

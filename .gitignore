@@ -44,3 +44,20 @@ company.json
 !docs/desktop-review.png
 !docs/desktop-quote.png
 !docs/desktop-overview.png
+
+# 扫描源、模型与仅限本机的配置
+*.tiff
+*.tif
+*.webp
+*.bmp
+*.onnx
+*.whl
+ocr_models/
+*.env
+.env.*
+*.key
+*.pem
+*.token
+*.xlsm
+*.jsonl
+local-config.json

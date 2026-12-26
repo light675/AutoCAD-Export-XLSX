@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from desktop_models import DEMO_NAME, Project, Result
+from drawing.scans.types import SCAN_SUFFIXES
 from export_cli import unused
 
 
@@ -119,6 +120,10 @@ def export_to_stage(source: Path | None, stage: Path, project: Project, progress
         if not rows:
             raise ValueError("下料表只有表头，没有数据行。")
         tables = ExportTables(latest=rows)
+    elif source.suffix.lower() in SCAN_SUFFIXES:
+        from drawing.scans.pipeline import analyze_scan
+
+        tables = analyze_scan(source, project.scan, stage=stage, progress=progress)
     elif source.suffix.lower() == ".dxf":
         from dxf_reader import FRAME_LAYERS, PROCESS_LAYERS
 
@@ -145,7 +150,7 @@ def export_to_stage(source: Path | None, stage: Path, project: Project, progress
                 raw="、".join(sorted(warnings.duplicates)[:80]),
             )
     else:
-        raise ValueError("请选择 DXF 图纸或下料 CSV。")
+        raise ValueError("请选择 DXF、下料表、PDF 或扫描图片。")
     progress("核对版本、尺寸、数量与客户资料")
     lines = check_tables(tables, project, from_csv=is_csv)
     if project.save_csv and not is_csv:

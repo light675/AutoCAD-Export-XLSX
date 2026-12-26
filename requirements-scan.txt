@@ -1,0 +1,5 @@
+# 运行前在构建机执行 python prepare_ocr.py 准备离线模型。
+numpy>=2.0
+onnxruntime>=1.21
+opencv-python-headless>=4.11
+pypdfium2>=4.30

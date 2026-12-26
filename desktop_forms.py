@@ -35,11 +35,14 @@ from desktop_style import (
     scroll_panel,
 )
 from desktop_visuals import MUTED, PlanPicture
+from drawing.scans.types import ScanSettings
 
 
 def pick_files(owner):
     return QFileDialog.getOpenFileNames(
-        owner, "添加 DXF 图纸或下料表", "", "图纸与下料表 (*.dxf *.csv);;DXF 图纸 (*.dxf);;下料表 (*.csv)"
+        owner, "添加图纸、扫描件或下料表", "",
+        "全部支持的文件 (*.dxf *.csv *.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;"
+        "DXF 图纸 (*.dxf);;扫描件 (*.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;下料表 (*.csv)"
     )[0]
 
 
@@ -69,8 +72,8 @@ class Sources(QFrame):
         drop.addWidget(self.picture)
         text = layout(vertical=True, gap=6)
         text.addStretch()
-        text.addWidget(label("拖入 DXF 图纸或下料 CSV", "lead"))
-        text.addWidget(label("支持多选，每个文件单独出表", "note"))
+        text.addWidget(label("拖入图纸、扫描件或下料表", "lead"))
+        text.addWidget(label("DXF、PDF、图片、CSV，可批量导出", "note", wrap=True))
         text.addStretch()
         drop.addLayout(text, 1)
         drop.addWidget(button("选择文件", self.browse, "primary", "plus"))
@@ -289,7 +292,7 @@ class Settings:
 
         output = section("报价与文件", "sheet")
         self.title = field("全屋定制产品报价表", 50)
-        self.csv = QCheckBox("DXF 同时导出 CSV 明细")
+        self.csv = QCheckBox("图纸与扫描件同时导出 CSV")
         row = layout(gap=20)
         row.addLayout(labeled("报价表标题", self.title), 1)
         row.addWidget(self.csv, 0, Qt.AlignBottom)
@@ -347,6 +350,26 @@ class Settings:
                 wrap=True,
             )
         )
+        scan = section("扫描识别 · 离线 OCR", "search")
+        self.rotation = Choice()
+        for title, angle in [("自动摆正", "auto"), ("原方向", "0"), ("顺时针 90°", "90"),
+                             ("旋转 180°", "180"), ("逆时针 90°", "270")]:
+            self.rotation.addItem(title, angle)
+        self.dpi = Choice()
+        for dpi, note in [(220, "标准"), (300, "小字"), (160, "快速"), (400, "精细")]:
+            self.dpi.addItem(f"{note} · {dpi} dpi", dpi)
+        self.first = field("1", 6)
+        self.last = field("末页", 6)
+        selectors = layout(gap=14)
+        for name, widget, weight in [
+            ("PDF 清晰度", self.dpi, 3), ("文字方向", self.rotation, 3),
+            ("起始页", self.first, 2), ("结束页", self.last, 2),
+        ]:
+            selectors.addLayout(labeled(name, widget), weight)
+        scan.addLayout(selectors)
+        self.tiling = QCheckBox("分块识别大图中的小字")
+        scan.addWidget(self.tiling)
+        scan.addWidget(label("每次最多 100 页。扫描明细默认待核，可在结果页对照原图修正后另存。", "note", wrap=True))
         outer.addStretch()
         self.reset()
 
@@ -368,6 +391,11 @@ class Settings:
         self.csv.setChecked(True)
         self.stock.setChecked(False)
         self.unit.setCurrentIndex(0)
+        self.rotation.setCurrentIndex(0)
+        self.dpi.setCurrentIndex(0)
+        self.first.clear()
+        self.last.clear()
+        self.tiling.setChecked(True)
         for control in (*self.prices.values(), self.length, self.width, self.frames, self.parts, self.layouts):
             control.clear()
         self.length.setEnabled(False)
@@ -391,7 +419,14 @@ class Settings:
         stock = None
         if self.stock.isChecked():
             stock = (self.decimal(self.length, "板材长度"), self.decimal(self.width, "板材宽度"))
+        start, end = self.first.text().strip(), self.last.text().strip()
+        if any(s and not re.fullmatch(r"[0-9]+", s) for s in (start, end)):
+            raise ValueError("扫描件的起始页和结束页请填正整数，留空表示不限制。")
         project = Project(
+            scan=ScanSettings(
+                rotation=self.rotation.currentData(), dpi=self.dpi.currentData(),
+                first=int(start or 1), last=int(end) if end else None, tile=self.tiling.isChecked(),
+            ),
             **details.values(),
             title=self.title.text(),
             unit=self.unit.currentData(),

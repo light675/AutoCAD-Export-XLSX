@@ -22,6 +22,7 @@ from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Font
 
+from drawing.reports import EXTRA_REPORTS
 from quote_data import ACTIONS, UNITS, date_value, number, prepare_lines, read_csv
 from review_groups import REVIEW, write_review
 from workbook_style import (
@@ -1015,8 +1016,10 @@ REPORT_VIEWS = [
         "未检测到可用的拆单表。以下文字保留原始坐标，可按布局和图层查找。",
         {"文字内容": 64, "布局": 15, "图层": 28, "来源": 14, "文字Handle": 20, "X": 16, "Y": 16},
     ),
+    *(report.view() for report in EXTRA_REPORTS),
 ]
 NUMERIC_FIELDS = {
+    "页码", "文字框", "低分行", "旋转", "纠偏", "像素宽", "像素高", "明细", "置信度", "左", "上", "右", "下",
     "尺寸一(mm)",
     "尺寸二(mm)",
     "标注数量",
@@ -1118,6 +1121,8 @@ def write_reports(wb, tables, source):
                     val = number(val)
                 bg = MIST if i % 2 else PAPER
                 fg = INK if c == 1 else TEXT
+                if field == "置信度" and val is not None and val < 0.85:
+                    bg, fg = WARN, AMBER
                 if field == "级别":
                     if val.startswith("高"):
                         bg, fg = ERROR, RED
@@ -1135,7 +1140,7 @@ def write_reports(wb, tables, source):
                     row,
                     c,
                     val,
-                    fmt=numeric_format(val),
+                    fmt="0.0%" if field == "置信度" else numeric_format(val),
                     bold=c == 1,
                     color=fg,
                     bg=bg,

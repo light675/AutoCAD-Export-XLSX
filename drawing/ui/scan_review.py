@@ -1,0 +1,355 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
+"""扫描复核窗。左上原点的定位框与导出明细双向联动，用户逐行确认。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGraphicsScene,
+    QGraphicsView,
+    QHeaderView,
+    QMessageBox,
+    QSizePolicy,
+    QSplitter,
+    QTableView,
+)
+
+from desktop_style import Choice, button, frame, label, layout
+from drawing.scans.review import EDITABLE, Review
+
+COLS = ("处理", "图框ID", *EDITABLE)
+TONES = {"待核": "#905500", "计入": "#00765A", "排除": "#A84B38"}
+
+
+class ItemModel(QAbstractTableModel):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.rows = []
+        self.dirty = False
+
+    def set_rows(self, rows):
+        self.beginResetModel()
+        self.rows = rows
+        self.endResetModel()
+
+    def rowCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(COLS)
+
+    def headerData(self, i, orientation, role=Qt.DisplayRole):
+        if role == Qt.DisplayRole:
+            if orientation == Qt.Vertical:
+                return str(i + 1)
+            return "定位号" if i == 1 else COLS[i]
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        field = COLS[index.column()]
+        text = str(self.rows[index.row()].get(field, ""))
+        if role in (Qt.DisplayRole, Qt.EditRole, Qt.ToolTipRole):
+            return text
+        if role == Qt.ForegroundRole and field == "处理":
+            return QColor(TONES[text])
+        if role == Qt.BackgroundRole and not text and 2 <= index.column() <= 7:
+            return QColor("#FEF2D8")
+        if role == Qt.TextAlignmentRole and 4 <= index.column() <= 7:
+            return int(Qt.AlignVCenter | Qt.AlignRight)
+
+    def flags(self, index):
+        base = super().flags(index)
+        return base | Qt.ItemIsEditable if index.column() >= 2 else base
+
+    def setData(self, index, value, role=Qt.EditRole):
+        if role != Qt.EditRole or not index.isValid() or index.column() == 1:
+            return False
+        field = COLS[index.column()]
+        value = str(value).strip()
+        if field == "处理" and value not in TONES:
+            return False
+        record = self.rows[index.row()]
+        if str(record.get(field, "")) == value:
+            return True
+        record[field] = value
+        if field != "处理" and record["处理"] == "计入":
+            record["处理"] = "待核"
+        self.dirty = True
+        self.dataChanged.emit(self.index(index.row(), 0), index)
+        return True
+
+
+class SheetImage(QGraphicsView):
+    def __init__(self):
+        super().__init__()
+        self.setScene(QGraphicsScene(self))
+        self.setBackgroundBrush(QColor("#E4ECEB"))
+        self.setRenderHint(QPainter.SmoothPixmapTransform)
+        self.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setMinimumHeight(100)
+        self.mark = None
+        self.follow = True
+
+    def load(self, path: Path, page):
+        pixmap = QPixmap(str(path))
+        if pixmap.isNull():
+            raise ValueError("预览图片已移动或无法打开，请重新导出扫描件。")
+        self.scene().clear()
+        self.scene().addPixmap(pixmap)
+        self.setSceneRect(QRectF(pixmap.rect()))
+        self.sx, self.sy = pixmap.width() / page["像素宽"], pixmap.height() / page["像素高"]
+        pen = QPen(QColor("#008663"), 2)
+        pen.setCosmetic(True)
+        self.mark = self.scene().addRect(QRectF(), pen, QColor(24, 193, 138, 36))
+        self.fit()
+
+    def focus_line(self, info):
+        bounds = QRectF(
+            info["左"] * self.sx,
+            info["上"] * self.sy,
+            (info["右"] - info["左"]) * self.sx,
+            (info["下"] - info["上"]) * self.sy,
+        )
+        self.mark.setRect(bounds.adjusted(-3, -3, 3, 3))
+        if not self.follow:
+            self.ensureVisible(self.mark, 8, 12)
+
+    def fit(self):
+        if self.mark:
+            self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
+        self.follow = True
+
+    def detail(self):
+        if self.mark:
+            bounds = self.mark.rect()
+            gap = max(15, bounds.height() * 1.4)
+            self.fitInView(bounds.adjusted(-gap, -gap, gap, gap), Qt.KeepAspectRatio)
+            self.follow = False
+
+    def wheelEvent(self, event):
+        factor = 1.2 if event.angleDelta().y() > 0 else 1 / 1.2
+        if 0.03 <= self.transform().m11() * factor <= 12:
+            self.follow = False
+            self.scale(factor, factor)
+        event.accept()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "follow", False):
+            self.fit()
+
+
+class ScanDialog(QDialog):
+    def __init__(self, owner, result, project):
+        super().__init__(owner)
+        self.setWindowTitle("对照原图 · " + result.filename)
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint)
+        screen = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1180, screen.width() - 30), min(870, screen.height() - 50))
+        self.source = result.filename
+        self.project = project
+        self.folder = Path(result.folder)
+        self.review = Review.open(self.folder)
+        self.rows = [{**row, "处理": "待核"} for row in self.review.items]
+        outer = layout(self, vertical=True, margin=18, gap=9)
+        header = layout(gap=8)
+        header.addWidget(label("扫描复核", "heading"))
+        self.pages = Choice()
+        for n, page in self.review.pages.items():
+            self.pages.addItem(f"第 {n} 页 · {page['明细']} 条", n)
+        header.addWidget(self.pages)
+        header.addStretch()
+        self.image = SheetImage()
+        header.addWidget(label("滚轮缩放  ·  拖动平移", "small"))
+        header.addWidget(button("适合窗口", self.image.fit, "flat"))
+        header.addWidget(button("放大选区", self.image.detail, "flat", "search"))
+        outer.addLayout(header)
+
+        panes = QSplitter(Qt.Vertical)
+        panes.addWidget(self.image)
+        lower = frame()
+        pane = layout(lower, vertical=True, margin=12, gap=8)
+        original = layout(gap=9)
+        original.addWidget(label("识别原文", "lead"))
+        self.anchor = Choice()
+        self.anchor.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        original.addWidget(self.anchor, 1)
+        self.score = label("", "tag")
+        original.addWidget(self.score)
+        self.add = button("补录一行", self.add_row, "flat", "plus")
+        original.addWidget(self.add)
+        pane.addLayout(original)
+        self.tip = label("", "note", wrap=True)
+        pane.addWidget(self.tip)
+        self.table = QTableView()
+        self.model = ItemModel(self)
+        self.table.setModel(self.model)
+        self.table.setAlternatingRowColors(True)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setMinimumHeight(95)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        for i, width in enumerate((70, 115, 100, 171, 91, 91, 91, 73, 180)):
+            self.table.setColumnWidth(i, width)
+        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.Stretch)
+        self.table.horizontalHeader().setMinimumSectionSize(65)
+        pane.addWidget(self.table, 1)
+        panes.addWidget(lower)
+        panes.setChildrenCollapsible(False)
+        panes.setSizes([390, 300])
+        outer.addWidget(panes, 1)
+        actions = layout(gap=7)
+        self.summary = label("", "detail")
+        actions.addWidget(self.summary, 1)
+        self.action_buttons = []
+        for action, title in (("计入", "确认计入"), ("待核", "待核"), ("排除", "排除")):
+            control = button(
+                title,
+                lambda checked=False, x=action: self.decide(x),
+                "flat",
+                "ok" if action == "计入" else None,
+            )
+            self.action_buttons.append(control)
+            actions.addWidget(control)
+        actions.addWidget(button("关闭", self.reject))
+        self.save_button = button("另存复核版", self.save, "primary", "sheet")
+        actions.addWidget(self.save_button)
+        outer.addLayout(actions)
+        self.pages.currentIndexChanged.connect(self.change_page)
+        self.anchor.currentIndexChanged.connect(self.pick_anchor)
+        self.model.dataChanged.connect(self.update_counts)
+        self.table.selectionModel().currentRowChanged.connect(self.pick_table)
+        self.change_page()
+        QTimer.singleShot(0, self.image.fit)
+
+    def change_page(self):
+        page = self.pages.currentData()
+        records = {k: item for k, item in self.review.lines.items() if item["页码"] == page}
+        self.image.load(self.review.image(page), self.review.pages[page])
+        self.anchor.blockSignals(True)
+        self.anchor.clear()
+        for k, item in records.items():
+            self.anchor.addItem(f"{k}    {item['识别原文']}", k)
+        self.anchor.blockSignals(False)
+        self.anchor.setEnabled(bool(records))
+        self.add.setEnabled(bool(records))
+        self.model.set_rows([row for row in self.rows if row["图框ID"] in records])
+        if self.model.rows:
+            self.table.selectRow(0)
+        self.pick_anchor()
+        self.update_counts()
+
+    def pick_anchor(self):
+        key = self.anchor.currentData()
+        if key is None:
+            self.tip.setText("此页未识别出文字。请检查图片方向、对比度或清晰度。")
+            self.score.clear()
+            return
+        entry = self.review.lines[key]
+        self.image.focus_line(entry)
+        self.score.setText(f"最低分 {entry['置信度']:.1%}")
+        hint = entry.get("核查提示") or "双击明细可修正。仅将已核对的行标为计入，修改后需再次确认。"
+        self.tip.setText(hint)
+        row = self.table.currentIndex().row()
+        if row >= 0 and self.model.rows[row]["图框ID"] == key:
+            return
+        match = next((i for i, r in enumerate(self.model.rows) if r["图框ID"] == key), None)
+        if match is None:
+            self.table.clearSelection()
+            self.table.setCurrentIndex(QModelIndex())
+        else:
+            self.table.selectRow(match)
+        self.update_counts()
+
+    def pick_table(self, index, previous):
+        if index.isValid():
+            key = self.model.rows[index.row()]["图框ID"]
+            self.anchor.setCurrentIndex(self.anchor.findData(key))
+        self.update_counts()
+
+    def add_row(self):
+        row = {"图框ID": self.anchor.currentData(), "处理": "待核"}
+        self.rows.append(row)
+        self.model.dirty = True
+        self.model.set_rows([*self.model.rows, row])
+        self.table.selectRow(len(self.model.rows) - 1)
+        self.update_counts()
+
+    def decide(self, action):
+        i = self.table.currentIndex().row()
+        if i < 0:
+            return
+        if action == "计入":
+            from drawing.scans.review import validate_included
+
+            fields = {k: str(self.model.rows[i].get(k, "")) for k in EDITABLE}
+            try:
+                validate_included(fields, i + 1)
+            except ValueError as exc:
+                QMessageBox.warning(self, "请核对填写内容", str(exc))
+                return
+        self.model.setData(self.model.index(i, 0), action)
+        if i + 1 < len(self.model.rows):
+            self.table.selectRow(i + 1)
+
+    def update_counts(self, *_):
+        counts = {k: sum(r["处理"] == k for r in self.rows) for k in TONES}
+        self.summary.setText("全部页面    " + "    ".join(f"{k} {n}" for k, n in counts.items()))
+        self.save_button.setEnabled(bool(self.rows))
+        for control in self.action_buttons:
+            control.setEnabled(self.table.currentIndex().isValid())
+
+    def save(self):
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "另存为新的复核工作簿",
+            str(self.folder / f"{Path(self.source).stem}_复核版.xlsx"),
+            "Excel 工作簿 (*.xlsx)",
+            options=QFileDialog.DontConfirmOverwrite,
+        )
+        if not path:
+            return
+        try:
+            out = self.review.export(Path(path).with_suffix(".xlsx"), self.rows, self.project, self.source)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "无法保存复核版", str(exc))
+            return
+        self.model.dirty = False
+        QMessageBox.information(self, "复核版已保存", f"已保存新文件，未覆盖原表。\n{out}")
+
+    def reject(self):
+        if (
+            self.model.dirty
+            and QMessageBox.question(
+                self,
+                "关闭复核",
+                "存在未保存的修改，仍要关闭吗？",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        super().reject()
+
+
+def show_review(owner, result, project):
+    try:
+        dialog = ScanDialog(owner, result, project)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        QMessageBox.warning(owner, "无法打开扫描复核", str(exc))
+        return
+    dialog.exec()

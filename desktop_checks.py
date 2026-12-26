@@ -192,6 +192,9 @@ def statistics(tables, lines):
         "native": len(tables.native_tables),
         "texts": len(tables.texts),
         "pairs": len(tables.pairs),
+        "ocr_pages": len(tables.ocr_pages),
+        "ocr_lines": len(tables.ocr_lines),
+        "ocr_cells": len(tables.ocr_cells),
     }
 
 
