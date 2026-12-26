@@ -340,6 +340,13 @@ def scan_layout(layout, frame_layers=FRAME_LAYERS, part_layers=PROCESS_LAYERS, d
                 )
                 read_native_table(entity, drawing, anchor)
             elif kind in ("TEXT", "MTEXT", "ATTRIB"):
+                # 新图的定位说明和板内身份标签不属于下料公式。
+                if (
+                    layer in {"AX-TEXT", "AX-TITLE", "AX-ID"}
+                    and entity.has_xdata("AX_WOOD_1")
+                    and list(entity.get_xdata("AX_WOOD_1")) == [(1000, "NOTE")]
+                ):
+                    continue
                 multi = kind == "MTEXT"
                 content = extract_mtext_plain(entity) if multi else clean_cad_text(entity.dxf.text)
                 if not content or entity.dxf.get("invisible", 0):

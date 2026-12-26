@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -13,11 +14,32 @@ from ezdxf.math import Matrix44, Vec3
 from dxf_reader import MAX_BLOCK_DEPTH, MAX_BLOCK_ENTITIES, MM_SCALE, is_xref_name, read_dxf_safely
 
 from .mesh import components, cuboid
-from .model import MAX_PANELS, Assembly
+from .model import MAX_PANELS, ROLES, Assembly
 
 SOLIDS = {"3DSOLID", "BODY"}
 DISCRETE = {"MESH", "3DFACE"}
 CANDIDATES = SOLIDS | DISCRETE | {"LWPOLYLINE", "POLYLINE", "SOLID", "TRACE", "INSERT"}
+
+
+def _millwork(entity):
+    """只识别随本软件出图的固定标记。坐标和尺寸仍取自真实实体。"""
+    if not entity.has_xdata("AX_WOOD_1"):
+        return ()
+    values = tuple(tag.value for tag in entity.get_xdata("AX_WOOD_1") if tag.code == 1000)
+    if entity.dxftype() == "LWPOLYLINE" and entity.dxf.layer == "AX-CUT" and values == ("FLAT",):
+        return values
+    if (
+        entity.dxftype() == "3DSOLID"
+        and entity.dxf.layer == "AX-3D"
+        and len(values) == 5
+        and values[0] == "ASSEMBLY"
+        and re.fullmatch(r"[A-Z][A-Z0-9_-]{0,14}", values[1])
+        and re.fullmatch(r"G[0-9]{4,6}", values[2])
+        and values[3] in ROLES
+        and values[4] in ("-", "left", "right")
+    ):
+        return values
+    return ()
 
 
 def _eligible(entity):
@@ -136,7 +158,7 @@ class Reader:
             transform = ins.matrix44() @ parent
             self._walk(children, transform, layout, layer, path + f"[{n}]/", (*stack, name))
 
-    def _accept(self, faces, layer, location, layout):
+    def _accept(self, faces, layer, location, layout, tags=()):
         parts = 0
         for component in components(faces):
             parts += 1
@@ -148,8 +170,10 @@ class Reader:
                 panel = cuboid(
                     component,
                     code,
-                    part_label[:256],
-                    group=layout,
+                    tags[2] + " " + ROLES[tags[3]] if tags else part_label[:256],
+                    group=tags[1] if tags else layout,
+                    role=tags[3] if tags else "auto",
+                    hinge=tags[4] if tags and tags[4] != "-" else "",
                     source=f"{location} · 第 {parts} 个连通体",
                 )
             except ValueError as exc:
@@ -184,9 +208,13 @@ class Reader:
                     batches[display].append(_transformed(entity.wcs_vertices(), transform))
                     handles[display].append(handle)
                 else:
+                    tags = _millwork(entity)
+                    if tags == ("FLAT",):
+                        self.warnings["下料摊开轮廓不参与三维装配"] += 1
+                        continue
                     for mesh in _entity_meshes(entity):
                         faces = (_transformed(face, transform) for face in mesh)
-                        self._accept(faces, display, f"{kind} #{handle}", layout)
+                        self._accept(faces, display, f"{kind} #{handle}", layout, tags)
             except (MemoryError, OverflowError):
                 raise
             except Exception as exc:
