@@ -125,14 +125,14 @@ def append_page(tables, page: ScanPage, threshold: float = 0.85) -> None:
     )
 
 
-def read_page(pil, page_num, settings, engine, preview_dir=None, progress=lambda _: None):
+def read_page(pil, page_num, settings, engine, preview_dir=None, progress=lambda _: None, *, straighten=True):
     import cv2
     from PIL import Image
 
     from .imaging import clear_rules, horizontal_dividers, normalize, rotate
 
     clockwise = 0 if settings.rotation == "auto" else int(settings.rotation)
-    original, angle = normalize(pil, clockwise)
+    original, angle = normalize(pil, clockwise, straighten=straighten)
     image = clear_rules(original)
     boxes = engine.detect(image, settings.tile, progress)
     if settings.rotation == "auto":
@@ -227,12 +227,23 @@ def analyze_scan(
             f"扫描得到 {len(tables.latest)} 行候选，默认均不计入金额。请对照扫描件后再决定是否计入。",
         )
     if stage:
-        save_review(tables, stage)
+        save_review(tables, stage, path.name)
     return tables
 
 
-def save_review(tables, stage):
+def save_review(tables, stage, source=""):
     preview_dir = stage / "扫描复核"
     preview_dir.mkdir(exist_ok=True, parents=True)
-    meta = {"version": 1, "pages": tables.ocr_pages, "lines": tables.ocr_lines, "items": tables.latest}
+    headers = {line["定位号"]: [] for line in tables.ocr_lines if line["类型"] == "表头"}
+    for cell in tables.ocr_cells:
+        if cell["定位号"] in headers:
+            headers[cell["定位号"]].append(cell)
+    meta = {
+        "version": 1,
+        "headers": headers,
+        "source": source,
+        "pages": tables.ocr_pages,
+        "lines": tables.ocr_lines,
+        "items": tables.latest,
+    }
     (preview_dir / "review.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")

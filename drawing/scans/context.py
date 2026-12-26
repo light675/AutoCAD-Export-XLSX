@@ -133,7 +133,11 @@ def _combine(block):
             if "名称" in changed and not before:
                 # 名称可能含来自上一条公式的子部件名，保留该条定位依据。
                 previous = next((e for e in reversed(block[last_title:pos]) if e.line.rows), None)
-                if previous and previous.line.rows[0].get("部件名称", "") in proposal:
+                if (
+                    previous
+                    and previous.line.rows[0].get("部件名称")
+                    and previous.line.rows[0]["部件名称"] in proposal
+                ):
                     links.append(previous.index)
             line.context = tuple(sorted(set([links[0], *links[-3:]])))
             line.inferred = "、".join(changed)

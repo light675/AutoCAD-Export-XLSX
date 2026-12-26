@@ -7,16 +7,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QDialog,
     QFileDialog,
-    QFrame,
-    QGraphicsScene,
-    QGraphicsView,
     QHeaderView,
     QMessageBox,
     QSizePolicy,
@@ -25,7 +22,13 @@ from PySide6.QtWidgets import (
 )
 
 from desktop_style import Choice, button, frame, label, layout
+from drawing.scans.drafts import Session, save_session
+from drawing.scans.regions import Selection, adopt, matching_header, overlaps, position, recognize_selection
 from drawing.scans.review import EDITABLE, Review
+
+from .scan_actions import SelectionDialog
+from .scan_canvas import SheetImage
+from .tasks import ReaderJob
 
 COLS = ("处理", "图框ID", *EDITABLE)
 TONES = {"待核": "#905500", "计入": "#00765A", "排除": "#A84B38"}
@@ -90,85 +93,8 @@ class ItemModel(QAbstractTableModel):
         return True
 
 
-class SheetImage(QGraphicsView):
-    def __init__(self):
-        super().__init__()
-        self.setScene(QGraphicsScene(self))
-        self.setBackgroundBrush(QColor("#E4ECEB"))
-        self.setRenderHint(QPainter.SmoothPixmapTransform)
-        self.setDragMode(QGraphicsView.ScrollHandDrag)
-        self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
-        self.setFrameShape(QFrame.NoFrame)
-        self.setMinimumHeight(100)
-        self.mark = None
-        self.references = []
-        self.follow = True
-
-    def load(self, path: Path, page):
-        pixmap = QPixmap(str(path))
-        if pixmap.isNull():
-            raise ValueError("预览图片已移动或无法打开，请重新导出扫描件。")
-        self.references.clear()
-        self.scene().clear()
-        self.scene().addPixmap(pixmap)
-        self.setSceneRect(QRectF(pixmap.rect()))
-        self.sx, self.sy = pixmap.width() / page["像素宽"], pixmap.height() / page["像素高"]
-        pen = QPen(QColor("#008663"), 2)
-        pen.setCosmetic(True)
-        self.mark = self.scene().addRect(QRectF(), pen, QColor(24, 193, 138, 36))
-        self.fit()
-
-    def box(self, info):
-        return QRectF(
-            info["左"] * self.sx,
-            info["上"] * self.sy,
-            (info["右"] - info["左"]) * self.sx,
-            (info["下"] - info["上"]) * self.sy,
-        )
-
-    def focus_line(self, info, links=()):
-        for item in self.references:
-            self.scene().removeItem(item)
-        self.references.clear()
-        pen = QPen(QColor("#2366BC"), 2)
-        pen.setStyle(Qt.DashLine)
-        pen.setCosmetic(True)
-        for link in links:
-            item = self.scene().addRect(self.box(link).adjusted(-2, -2, 2, 2), pen, QColor(54, 121, 210, 27))
-            self.references.append(item)
-        self.mark.setRect(self.box(info).adjusted(-3, -3, 3, 3))
-        if not self.follow:
-            self.ensureVisible(self.mark, 8, 12)
-
-    def fit(self):
-        if self.mark:
-            self.fitInView(self.sceneRect(), Qt.KeepAspectRatio)
-        self.follow = True
-
-    def detail(self):
-        if self.mark:
-            bounds = self.mark.rect()
-            gap = max(15, bounds.height() * 1.4)
-            for mark in self.references:
-                bounds = bounds.united(mark.rect())
-            self.fitInView(bounds.adjusted(-gap, -gap, gap, gap), Qt.KeepAspectRatio)
-            self.follow = False
-
-    def wheelEvent(self, event):
-        factor = 1.2 if event.angleDelta().y() > 0 else 1 / 1.2
-        if 0.03 <= self.transform().m11() * factor <= 12:
-            self.follow = False
-            self.scale(factor, factor)
-        event.accept()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if getattr(self, "follow", False):
-            self.fit()
-
-
 class ScanDialog(QDialog):
-    def __init__(self, owner, result, project):
+    def __init__(self, owner, result, project, session=None):
         super().__init__(owner)
         self.setWindowTitle("对照原图 · " + result.filename)
         self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint)
@@ -177,8 +103,10 @@ class ScanDialog(QDialog):
         self.source = result.filename
         self.project = project
         self.folder = Path(result.folder)
-        self.review = Review.open(self.folder)
-        self.rows = [{**row, "处理": "待核"} for row in self.review.items]
+        self.review = session.review if session else Review.open(self.folder)
+        self.rows = session.rows if session else [{**row, "处理": "待核"} for row in self.review.items]
+        self.reader = ReaderJob(self, "正在放大所选行并离线重读…")
+        self.reader.completed.connect(self.offer_selection)
         outer = layout(self, vertical=True, margin=18, gap=9)
         header = layout(gap=8)
         header.addWidget(label("扫描复核", "heading"))
@@ -188,9 +116,20 @@ class ScanDialog(QDialog):
         header.addWidget(self.pages)
         header.addStretch()
         self.image = SheetImage()
-        header.addWidget(label("滚轮缩放  ·  拖动平移", "small"))
+        self.guide = label("滚轮缩放  ·  拖动平移", "small")
+        header.addWidget(self.guide)
+        self.crop = button("框选重读", style="flat", glyph="search")
+        self.crop.setCheckable(True)
+        self.crop.setToolTip("按住鼠标左键框选一行。右键取消。")
+        self.crop.toggled.connect(self.toggle_crop)
+        self.image.selected.connect(self.selected)
+        self.image.cancelled.connect(lambda: self.crop.setChecked(False))
+        header.addWidget(self.crop)
         header.addWidget(button("适合窗口", self.image.fit, "flat"))
         header.addWidget(button("放大选区", self.image.detail, "flat", "search"))
+        self.save_draft = button("保存进度", self.save_progress, "flat", "folder")
+        self.save_draft.setToolTip("在扫描复核目录保存一份新进度，可从核查结果继续。")
+        header.addWidget(self.save_draft)
         outer.addLayout(header)
 
         panes = QSplitter(Qt.Vertical)
@@ -227,7 +166,7 @@ class ScanDialog(QDialog):
         panes.setSizes([390, 300])
         outer.addWidget(panes, 1)
         actions = layout(gap=7)
-        self.summary = label("", "detail")
+        self.summary = label("", "detail", wrap=True)
         actions.addWidget(self.summary, 1)
         self.action_buttons = []
         for action, title in (("计入", "确认计入"), ("待核", "待核"), ("排除", "排除")):
@@ -243,24 +182,42 @@ class ScanDialog(QDialog):
         self.save_button = button("另存复核版", self.save, "primary", "sheet")
         actions.addWidget(self.save_button)
         outer.addLayout(actions)
-        self.pages.currentIndexChanged.connect(self.change_page)
+        if session:
+            self.pages.setCurrentIndex(self.pages.findData(session.page))
+        self.pages.currentIndexChanged.connect(self.switch_page)
         self.anchor.currentIndexChanged.connect(self.pick_anchor)
         self.model.dataChanged.connect(self.update_counts)
         self.table.selectionModel().currentRowChanged.connect(self.pick_table)
         self.change_page()
+        if session and 0 <= session.position < len(self.model.rows):
+            self.table.selectRow(session.position)
         QTimer.singleShot(0, self.image.fit)
 
+    def switch_page(self, index):
+        if index < 0:
+            return
+        try:
+            self.change_page()
+        except (ValueError, OSError) as exc:
+            self.pages.blockSignals(True)
+            self.pages.setCurrentIndex(self.pages.findData(self.displayed))
+            self.pages.blockSignals(False)
+            QMessageBox.warning(self, "无法打开此页", str(exc))
+
     def change_page(self):
+        self.crop.setChecked(False)
         page = self.pages.currentData()
         records = {k: item for k, item in self.review.lines.items() if item["页码"] == page}
-        self.image.load(self.review.image(page), self.review.pages[page])
+        if getattr(self, "displayed", None) != page:
+            self.image.load(self.review.image(page), self.review.pages[page])
+            self.displayed = page
         self.anchor.blockSignals(True)
         self.anchor.clear()
         for k, item in records.items():
             self.anchor.addItem(f"{k}    {item['识别原文']}", k)
         self.anchor.blockSignals(False)
         self.anchor.setEnabled(bool(records))
-        self.add.setEnabled(bool(records))
+        self.add.setEnabled(True)
         self.model.set_rows([row for row in self.rows if row["图框ID"] in records])
         if self.model.rows:
             self.table.selectRow(0)
@@ -270,7 +227,7 @@ class ScanDialog(QDialog):
     def pick_anchor(self):
         key = self.anchor.currentData()
         if key is None:
-            self.tip.setText("此页未识别出文字。请检查图片方向、对比度或清晰度。")
+            self.tip.setText("此页未识别出文字。可框选一行重读或直接补录。")
             self.score.clear()
             return
         entry = self.review.lines[key]
@@ -282,7 +239,7 @@ class ScanDialog(QDialog):
         ]
         self.image.focus_line(entry, links)
         score = entry.get("置信度")
-        self.score.setText("PDF 文字层" if score is None else f"最低分 {score:.1%}")
+        self.score.setText(self.review.reader(entry) if score is None else f"最低分 {score:.1%}")
         hint = entry.get("核查提示") or "双击明细可修正。仅将已核对的行标为计入，修改后需再次确认。"
         self.tip.setText(("蓝框为关联标注，绿框为当前明细。  " if links else "") + hint)
         row = self.table.currentIndex().row()
@@ -303,6 +260,12 @@ class ScanDialog(QDialog):
         self.update_counts()
 
     def add_row(self):
+        if self.anchor.currentData() is None:
+            n = self.pages.currentData()
+            page = self.review.pages[n]
+            area = Selection(n, (0, 0, page["像素宽"], page["像素高"]), "手动补录", None, [])
+            self.insert_selection(area, "manual")
+            return
         row = {"图框ID": self.anchor.currentData(), "处理": "待核"}
         self.rows.append(row)
         self.model.dirty = True
@@ -327,10 +290,83 @@ class ScanDialog(QDialog):
         if i + 1 < len(self.model.rows):
             self.table.selectRow(i + 1)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "guide"):
+            self.guide.setVisible(self.width() >= 960)
+
+    def toggle_crop(self, enabled):
+        self.image.set_selecting(enabled)
+        self.crop.setText("取消框选" if enabled else "框选重读")
+        self.guide.setText("拖出一行 · 右键取消" if enabled else "滚轮缩放  ·  拖动平移")
+        if enabled:
+            self.image.setFocus()
+
+    def selected(self, rect):
+        self.crop.setChecked(False)
+        n = self.pages.currentData()
+        page = self.review.pages[n]
+        size = page["像素宽"], page["像素高"]
+        header = matching_header(self.review, n, rect)
+        self.reader.start(recognize_selection, self.review.image(n), n, size, rect, header)
+
+    def offer_selection(self, selection):
+        if selection.page != self.pages.currentData():
+            return
+        hits = [
+            r for r in self.model.rows if overlaps(position(self.review.lines[r["图框ID"]]), selection.rect)
+        ]
+        i = self.table.currentIndex().row()
+        old = (
+            self.model.rows[i]
+            if i >= 0 and len(selection.records) == 1 and any(r is self.model.rows[i] for r in hits)
+            else None
+        )
+        confirm = SelectionDialog(self, selection, old, bool(hits))
+        if confirm.exec() == QDialog.Accepted:
+            self.insert_selection(selection, confirm.choice, old)
+
+    def insert_selection(self, selection, action, old=None):
+        try:
+            key = adopt(
+                self.review,
+                self.rows,
+                selection,
+                replace=old if action == "replace" else None,
+                manual=action == "manual",
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, "无法添加明细", str(exc))
+            return
+        self.model.dirty = True
+        self.change_page()
+        self.anchor.setCurrentIndex(self.anchor.findData(key))
+        if action == "manual" and self.table.currentIndex().isValid():
+            self.table.edit(self.model.index(self.table.currentIndex().row(), 2))
+
+    def save_progress(self):
+        state = Session(
+            self.review, self.rows, self.source, self.pages.currentData(), self.table.currentIndex().row()
+        )
+        try:
+            dest = save_session(state)
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "无法保存进度", str(exc))
+            return
+        self.model.dirty = False
+        QMessageBox.information(
+            self,
+            "复核进度已保存",
+            f"可在「核查结果」点「继续复核」，选择这份进度。请保留整个扫描复核文件夹。\n{dest}",
+        )
+
     def update_counts(self, *_):
         counts = {k: sum(r["处理"] == k for r in self.rows) for k in TONES}
         self.summary.setText("全部页面    " + "    ".join(f"{k} {n}" for k, n in counts.items()))
         self.save_button.setEnabled(bool(self.rows))
+        self.pages.setItemText(
+            self.pages.currentIndex(), f"第 {self.pages.currentData()} 页 · {len(self.model.rows)} 条"
+        )
         for control in self.action_buttons:
             control.setEnabled(self.table.currentIndex().isValid())
 
@@ -353,6 +389,9 @@ class ScanDialog(QDialog):
         QMessageBox.information(self, "复核版已保存", f"已保存新文件，未覆盖原表。\n{out}")
 
     def reject(self):
+        if self.crop.isChecked():
+            self.crop.setChecked(False)
+            return
         if (
             self.model.dirty
             and QMessageBox.question(
@@ -365,12 +404,13 @@ class ScanDialog(QDialog):
             != QMessageBox.Yes
         ):
             return
+        self.reader.stop()
         super().reject()
 
 
-def show_review(owner, result, project):
+def show_review(owner, result, project, session=None):
     try:
-        dialog = ScanDialog(owner, result, project)
+        dialog = ScanDialog(owner, result, project, session)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         QMessageBox.warning(owner, "无法打开扫描复核", str(exc))
         return

@@ -83,7 +83,7 @@ def tilt(gray: np.ndarray) -> float:
     return round(value, 2) if abs(value) > 0.18 else 0.0
 
 
-def normalize(page: Image.Image, cw: int) -> tuple[np.ndarray, float]:
+def normalize(page: Image.Image, cw: int, *, straighten=True) -> tuple[np.ndarray, float]:
     if min(page.size) < 14:
         raise ValueError("扫描图太窄，无法定位文字。")
     img = rotate(cv2.cvtColor(np.asarray(page), cv2.COLOR_RGB2BGR), cw)
@@ -94,7 +94,7 @@ def normalize(page: Image.Image, cw: int) -> tuple[np.ndarray, float]:
     lo, hi = np.percentile(gray[::4, ::4], (0.5, 99.5))
     if 15 < hi - lo < 130:
         img = cv2.cvtColor(np.interp(gray, [lo, hi], [0, 255]).astype(np.uint8), cv2.COLOR_GRAY2BGR)
-    angle = tilt(gray)
+    angle = tilt(gray) if straighten else 0.0
     if angle:
         h, w = img.shape[:2]
         # 旋转后扩大画布，避免切掉图签、边缘标注。

@@ -100,7 +100,7 @@ def show_text(headers, data):
 
 
 class Results(QWidget):
-    def __init__(self, back, cabinet=None):
+    def __init__(self, back, cabinet=None, resume=None):
         super().__init__()
         self.finished = []
         self.current = None
@@ -114,6 +114,10 @@ class Results(QWidget):
         self.quote_status.hide()
         line.addWidget(self.quote_status)
         line.addStretch()
+        if resume:
+            self.resume = button("继续复核", resume, "flat", "folder")
+            self.resume.setToolTip("打开之前导出的扫描识别记录或复核进度")
+            line.addWidget(self.resume)
         self.back_button = button("返回工作台", back, "flat", "back")
         line.addWidget(self.back_button)
         outer.addLayout(line)
@@ -446,7 +450,9 @@ class Results(QWidget):
             if values[5]:
                 text += "\n原文    " + values[5]
         elif self.preview.currentText() == "下料明细":
-            row, code, name, length, width, thickness, pieces, action, frame, unit, price, amount, note = values
+            row, code, name, length, width, thickness, pieces, action, frame, unit, price, amount, note = (
+                values
+            )
             dims = " × ".join(value or "?" for value in (length, width, thickness))
             text = (
                 f"报价第 {row} 行    {code or '未编号'}    {name or '未命名'}    {action}\n"

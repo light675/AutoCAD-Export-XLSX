@@ -54,7 +54,7 @@ def _approve(parsed, document_id, changes, source_digest):
         from drawing.scans.pipeline import save_review
 
         if parsed.stage:
-            save_review(parsed.tables, parsed.stage)
+            save_review(parsed.tables, parsed.stage, parsed.source.name)
 
 
 def _payload(parsed, items, lines, digest, reference=None, include_evidence=False):

@@ -105,6 +105,15 @@ def _boundaries(row):
     return result
 
 
+def read_single_row(row: list[Word], labels: list[Word]) -> Reading:
+    """局部框选保留原图坐标，可对照同页可见表头再解析一次。"""
+    if labels and len(row) > 1 and (header := _boundaries(labels)):
+        result = _structured(row, header)
+        if result:
+            return result
+    return _free(row)
+
+
 def _cells(words, header):
     entries = defaultdict(list)
     columns = [center for center, _ in header]

@@ -56,7 +56,7 @@ def help_dialog(owner):
         <p>点击「试用 DXF」再点「检查并导出」，即可生成样例图和对应工作簿。「更多样例」可试用扫描件、三维检查和智能补名，或打开全部练习文件。正式使用时移除样例再添加自己的文件。</p>
         <p>支持 DXF、下料 CSV 或 XLSX、PDF 和扫描图片。DWG、DWF 和 DWFx 请从原始 CAD 源图另存为 DXF。转曲文字可以先输出为高清 PDF，再使用离线 OCR。</p>
 <p>Excel 默认识别明细表。多张明细可在「导出设置」填写工作表名。重新导入软件生成的报价表时，按行号配对台账，公式、运费和折扣需重新核对。</p>
-        <p>扫描件只生成待核明细。在核查结果中点击「对照原图」，可修正名称、尺寸和数量并保存复核版。原图和初次导出的文件保持不变。</p>
+        <p>扫描件只生成待核明细。在核查结果中点击「对照原图」，可修正名称、尺寸和数量并保存复核版。漏读时点「框选重读」拖出完整一行。点击「保存进度」后，可从「核查结果」的「继续复核」重新打开进度文件。原图和初次导出的文件保持不变。</p>
         <h3>填写资料和价格</h3>
         <p>公司与客户资料选填，本次填写内容用于同批所有文件。不同客户请分批导出。客户名称留空时读取图纸标注。
         「记住公司资料」只在本机保存公司栏和标志路径，取消勾选即可删除。请妥善保管生成的文件。</p>
@@ -192,7 +192,7 @@ class Window(QMainWindow):
         body.addWidget(self.details)
         body.addStretch()
         self.settings = Settings(lambda: self.show_page(0))
-        self.results = Results(lambda: self.show_page(0), self.open_cabinet)
+        self.results = Results(lambda: self.show_page(0), self.open_cabinet, self.resume_review)
         self.settings.api.changed.connect(self.network_label.setText)
         self.cabinet = None
         self.naming = None
@@ -267,6 +267,45 @@ class Window(QMainWindow):
         if index == 0:
             self.active_settings.setText(self.settings.summary())
             QTimer.singleShot(0, self.update_folder)
+
+    def resume_review(self, selected=None):
+        from desktop_models import Project, Result
+        from drawing.scans.drafts import load_session
+        from drawing.ui.scan_review import show_review
+
+        if isinstance(selected, (str, Path)):
+            path = Path(selected)
+        else:
+            name, _ = QFileDialog.getOpenFileName(
+                self,
+                "选择扫描复核文件夹中的进度或原始记录",
+                str(self.output),
+                "扫描复核记录 (复核进度_*.json review.json)",
+            )
+            if not name:
+                return
+            path = Path(name)
+        try:
+            session = load_session(path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "无法恢复扫描复核", str(exc))
+            return
+        answer = QMessageBox.question(
+            self,
+            "继续扫描复核",
+            f"已读取 {len(session.rows)} 条明细。保存的进度不包含抬头和价格。\n本次另存 Excel 时使用当前工作台的公司、客户和报价设置吗？\n选择「否」则留空资料和单价。",
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+            QMessageBox.No,
+        )
+        if answer == QMessageBox.Cancel:
+            return
+        try:
+            project = self.settings.project(self.details) if answer == QMessageBox.Yes else Project()
+        except ValueError as exc:
+            QMessageBox.warning(self, "请检查设置", str(exc))
+            return
+        result = Result(session.source, "", {}, folder=str(session.review.directory.parent))
+        show_review(self, result, project, session)
 
     def show_examples(self):
         from drawing.ui.examples import launch
@@ -348,7 +387,13 @@ class Window(QMainWindow):
         self.zone_over(False)
         if not self.jobs.active:
             paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
-            if paths and self.pages.currentIndex() == 4:
+            if (
+                len(paths) == 1
+                and Path(paths[0]).parent.name == "扫描复核"
+                and paths[0].lower().endswith(".json")
+            ):
+                self.resume_review(paths[0])
+            elif paths and self.pages.currentIndex() == 4:
                 self.naming.drop_files(paths)
             elif paths and self.pages.currentIndex() == 3:
                 self.cabinet.load_path(paths[0])
