@@ -35,6 +35,7 @@ class Gallery(QDialog):
             ("scan", "扫描图纸识别", "添加一张扫描表，导出后逐行对照原图纠错。", "checks"),
             ("cabinet", "三维柜体检查", "打开 16 块板组成的双列柜，定位故意错位的层板。", "cube"),
             ("trial", "用切料表试拼", "用两组书柜对照接法，找出偏长的顶板。", "cube"),
+            ("compare", "核对复尺改动", "比较两版餐边柜，查看层板尺寸、数量和门板工艺的变化。", "compare"),
             ("names", "给已有表格补名", "对照一份参考表，试着补齐 Excel 中缺少的名称。", "rename"),
         ):
             card = frame()
@@ -89,6 +90,11 @@ def activate(owner, kind: str):
     elif kind == "trial":
         owner.sources.append([root / examples.TRIAL])
         owner.subtitle.setText("点击「检查并导出」，在结果中选择「三维核查」，比较 A、B 两组顶板。")
+    elif kind == "compare":
+        owner.show_page(6)
+        page = owner.comparison
+        page.drop_files([root / examples.OLD, root / examples.NEW])
+        page.analyze()
     elif kind == "names":
         owner.show_page(4)
         page = owner.naming

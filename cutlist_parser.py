@@ -137,6 +137,11 @@ def normalize_text(text: str) -> str:
     return unicodedata.normalize("NFKC", text).translate(str.maketrans("–—−﹣", "----"))
 
 
+def comparison_text(value: str) -> str:
+    """只用于规则比较，归一化全半角和空白，展示与导出仍保留原始文本。"""
+    return " ".join(normalize_text(value).split())
+
+
 def parse_valid_date(text: str) -> str:
     for match in DATE_RE.finditer(normalize_text(text)):
         year, m1, d1, m2, d2 = match.groups()

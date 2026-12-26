@@ -24,6 +24,8 @@ SOLIDS = "双列柜 · 三维实体.dxf"
 TRIAL = "书柜 · 切料试拼.csv"
 TARGET = "待补名称.xlsx"
 REFERENCE = "已核参考表.csv"
+OLD = "餐边柜 · 初稿.csv"
+NEW = "餐边柜 · 复尺后.csv"
 
 GUIDE = """图纸出表  |  离线练习文件
 
@@ -45,6 +47,10 @@ GUIDE = """图纸出表  |  离线练习文件
 3. 智能补名
    选择「待补名称.xlsx」和「已核参考表.csv」。核对原文、同号同规格和冲突项。
    勾选要采用的名称或手工填写，另存为新副本。对比原表中的前两列、备注和公式。
+
+4. 版本对照
+   依次选择「餐边柜 · 初稿.csv」与「餐边柜 · 复尺后.csv」。核实层板尺寸和件数、门板工艺及单价，
+   检查新增与减少的板件，导出含差异和原始位置的复核清单。
 """
 
 
@@ -139,9 +145,30 @@ def _names(root: Path):
         )
 
 
+def _revisions(root):
+    same = [("G01", "左侧板", 880, 410, 18, 1, 110, "双面"), ("G01", "右侧板", 880, 410, 18, 1, 110, "双面")]
+    old = [
+        *same,
+        ("G01", "活动层板", 764, 385, 18, 2, 110, "前口封边"),
+        ("G01", "门板", 840, 394, 18, 2, 158, "铣拉手"),
+        ("G02", "踢脚板", 800, 75, 18, 1, 100, ""),
+    ]
+    new = [
+        ("G03", "封板", 880, 55, 18, 1, 132, "右侧收口"),
+        ("G01", "门板", 840, 394, 18, 2, 166, "装明拉手"),
+        ("G01", "活动层板", 758, 385, 18, 3, 110, "前口封边"),
+        *reversed(same),
+    ]
+    for filename, rows in ((OLD, old), (NEW, new)):
+        with (root / filename).open("w", encoding="utf-8-sig", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["编号", "名称", "长", "宽", "厚", "件数", "单价", "工艺"])
+            writer.writerows(rows)
+
+
 def create_examples(output: Path, kind: str = "all") -> Path:
     """按需生成一套练习文件，先写入临时目录，完成后整个目录一起移动。"""
-    if kind not in {"all", "scan", "cabinet", "names", "trial"}:
+    if kind not in {"all", "scan", "cabinet", "names", "trial", "compare"}:
         raise ValueError("无法识别的练习类型。")
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -168,6 +195,8 @@ def create_examples(output: Path, kind: str = "all") -> Path:
             _trial(root / TRIAL)
         if kind in ("all", "names"):
             _names(root)
+        if kind in ("all", "compare"):
+            _revisions(root)
         if kind == "all":
             from .pipeline import sample_drawing
 

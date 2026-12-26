@@ -40,6 +40,7 @@ def scan_test(samples, root):
 def names_test(samples, root, window):
     from openpyxl import load_workbook
 
+    from .naming.report import write_review
     from .naming.save import write_names
     from .naming.suggest import plan_names
 
@@ -50,6 +51,7 @@ def names_test(samples, root, window):
     page.confirm.click()
     changes = page.model.changes()
     require(changes.get("S1R2") == "左侧板" and "S1R7" not in changes, "补名证据处理异常")
+    write_review(plan, root / "补名复核.xlsx", changes)
     target = write_names(plan.source, changes, root / "核对名称.xlsx")
     book = load_workbook(target, read_only=True)
     try:
@@ -177,6 +179,28 @@ def trial_and_pricing_test(samples, root, window, app):
     return {"trial_groups": len(cases), "priced_rows": len(session.data.rows)}
 
 
+def compare_test(samples, root, window, app):
+    from .revisions.match import compare_documents
+    from .revisions.report import export_comparison
+
+    before, after = samples / examples.OLD, samples / examples.NEW
+    diff = compare_documents(before, after)
+    require(diff.counts == {"变更": 2, "新增": 1, "减少": 1, "一致": 2}, "版本对照行数不符")
+    window.show_page(6)
+    page = window.comparison
+    page.drop_files([before, after])
+    page.loaded(diff)
+    page.scope.setCurrentIndex(3)
+    page.search.setText("活动层板")
+    app.processEvents()
+    require(
+        len(page.grid.order) == 1 and "764" in page.left.toPlainText() and "758" in page.right.toPlainText(),
+        "未能对照尺寸修改",
+    )
+    export_comparison(diff, root / "版本对照表.xlsx")
+    return {"differences": len(diff.changed)}
+
+
 def run(app, owner, folder):
     from PySide6.QtCore import Qt
 
@@ -196,6 +220,7 @@ def run(app, owner, folder):
         report = scan_test(samples, root)
         report.update(locator_test(samples, root, window, app))
         report.update(names_test(samples, root, window))
+        report.update(compare_test(samples, root, window, app))
         app.processEvents()
         report.update(cabinet_test(samples, root, window))
         report.update(trial_and_pricing_test(samples, root, window, app))

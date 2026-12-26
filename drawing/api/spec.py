@@ -212,6 +212,34 @@ def specification(port=8765):
     export["dependentRequired"] = {"changes": ["document_id"], "document_id": ["changes"]}
     customer = {**source, "identity": ref("OfferIdentity"), "logo": ref("InputFile")}
     operations = {
+        "compare": (
+            "比较两份图纸或板件表",
+            "compareDocuments",
+            obj(
+                {
+                    "before": ref("InputFile"),
+                    "after": ref("InputFile"),
+                    "before_project": ref("Project"),
+                    "after_project": ref("Project"),
+                    "include_excel": FLAG,
+                    "include_evidence": FLAG,
+                    "include_same": FLAG,
+                },
+                ["before", "after"],
+            ),
+            obj(
+                {
+                    "before_rows": {"type": "integer"},
+                    "after_rows": {"type": "integer"},
+                    "counts": {"type": "object", "additionalProperties": {"type": "integer"}},
+                    "warnings": arr(TEXT),
+                    "rows": arr({"type": "object"}),
+                    "truncated": FLAG,
+                    **output,
+                },
+                ["before_rows", "after_rows", "counts", "warnings", "rows", "truncated"],
+            ),
+        ),
         "offers/preview": (
             "核对客户报价与未计入数量",
             "previewOffer",

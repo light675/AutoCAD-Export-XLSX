@@ -236,6 +236,28 @@ class WindowTests(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(p.model.changes(), {"S1R2": "左侧板"})
 
+    def test_revision_import_swap_and_filters(self):
+        from drawing import examples
+        from drawing.revisions.match import compare_documents
+
+        root = examples.create_examples(self.root, "compare")
+        self.w.show_page(6)
+        p = self.w.comparison
+        old, new = root / examples.OLD, root / examples.NEW
+        p.drop_files([old, new])
+        p.loaded(compare_documents(old, new))
+        self.assertEqual(len(p.grid.order), 4)
+        p.scope.setCurrentIndex(3)
+        p.search.setText("活动层板")
+        self.assertEqual(len(p.grid.order), 1)
+        self.assertIn("764", p.left.toPlainText())
+        self.assertIn("758", p.right.toPlainText())
+        p.swap()
+        self.assertEqual(p.inputs[1].text(), str(old))
+        self.assertFalse(p.save.isEnabled())
+        p.drop_files([self.root / "a.xlsx", self.root / "b.xlsx"])
+        self.assertTrue(all(edit.isVisible() for edit in p.sheets))
+
     def test_sample_review_and_forget(self):
         from desktop_app import Qt, Window
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from cutlist_parser import normalize_text
+from cutlist_parser import comparison_text, normalize_text
 from desktop_models import Project, Result
 from drawing.billing import line_amount, units_for
 from drawing.quote_template import line_price
@@ -88,7 +88,7 @@ def check_tables(tables, project: Project, *, from_csv=False, table_format=""):
         )
 
     lines = prepare_lines(tables.latest)
-    # 仅对完全相同的下料记录分组，避免同一柜体下的不同板件被误判。
+    # 将规范标点与空白后相同的下料记录分组，避免同一柜体下的不同板件被误判。
     # 多个安装位置可以使用相同板件，因此始终保留明细，由用户决定取舍。
     if table_format:
         repeated = defaultdict(list)
@@ -96,7 +96,7 @@ def check_tables(tables, project: Project, *, from_csv=False, table_format=""):
             if line.action == "计入":
                 key = tuple(
                     sorted(
-                        (k, v)
+                        (k, comparison_text(v) if isinstance(v, str) else v)
                         for k, v in line.source.items()
                         if k not in {"识别来源", "_source_row", "_source_sheet"}
                     )
@@ -112,7 +112,7 @@ def check_tables(tables, project: Project, *, from_csv=False, table_format=""):
             add(
                 "中-核对用量",
                 f"{table_format} 存在相同明细",
-                f"报价第 {positions} 行共 {len(group)} 条记录完全相同。请核对安装位置及用量，已全部保留待核。",
+                f"报价第 {positions} 行共 {len(group)} 条明细在统一全半角和空白后相同。请核对安装位置及用量，已全部保留待核。",
                 obj=first.code,
                 source=first.source,
             )

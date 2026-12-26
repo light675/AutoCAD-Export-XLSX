@@ -21,7 +21,7 @@ from drawing.naming.source import inspect_table
 from drawing.naming.suggest import plan_names
 from drawing.scans.assets import CHECKSUMS, model_dir
 
-from . import offers
+from . import offers, revisions
 from .documents import analyze, export_document, trial_assembly
 from .schema import (
     CABINET,
@@ -42,6 +42,7 @@ POST_ROUTES = {
     "/v1/offers/preview",
     "/v1/offers/export",
     "/v1/parse",
+    "/v1/compare",
     "/v1/export",
     "/v1/names/preview",
     "/v1/names/suggest",
@@ -226,6 +227,7 @@ def dispatch(route: str, data: dict, root: Path, model: Config | LocalModel | No
         "/v1/offers/preview": offers.preview,
         "/v1/offers/export": offers.export,
         "/v1/parse": _parse,
+        "/v1/compare": revisions.compare,
         "/v1/export": _export,
         "/v1/names/preview": _preview,
         "/v1/names/apply": _apply,

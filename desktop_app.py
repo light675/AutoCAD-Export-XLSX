@@ -142,6 +142,7 @@ class Window(QMainWindow):
                 ("三维柜体", "cube"),
                 ("智能补名", "rename"),
                 ("客户报价", "sheet"),
+                ("版本对照", "compare"),
             ]
         ):
             item = button(
@@ -200,7 +201,8 @@ class Window(QMainWindow):
         self.cabinet = None
         self.naming = None
         self.offers = None
-        for page in [work, self.results, self.settings.page, QWidget(), QWidget(), QWidget()]:
+        self.comparison = None
+        for page in [work, self.results, self.settings.page, QWidget(), QWidget(), QWidget(), QWidget()]:
             self.pages.addWidget(page)
 
         foot = frame("footer")
@@ -271,6 +273,11 @@ class Window(QMainWindow):
 
             self.offers = OfferPage(self)
             self.replace_page(5, self.offers)
+        if index == 6 and self.comparison is None:
+            from drawing.ui.compare_page import ComparePage
+
+            self.comparison = ComparePage(self)
+            self.replace_page(6, self.comparison)
         self.pages.setCurrentIndex(index)
         self.nav[index].setChecked(True)
         if index == 0:
@@ -342,11 +349,13 @@ class Window(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "directory"):
-            compact = self.height() < 597
+            compact = self.height() < 619
             self.nav_layout.setContentsMargins(*((10, 11, 10, 8) if compact else (15, 25, 15, 20)))
             self.nav_layout.setSpacing(3 if compact else 6)
             for control in (*self.nav, self.help_button):
-                control.setStyleSheet("min-height:34px" if compact else "")
+                control.setStyleSheet(
+                    "min-height:29px" if self.height() < 480 else "min-height:34px" if compact else ""
+                )
             self.sidebar.setFixedWidth(166 if self.width() < 1050 else 194)
             self.active_settings.setVisible(self.width() >= 950)
             self.sources.picture.setVisible(self.width() >= 880)
@@ -382,7 +391,7 @@ class Window(QMainWindow):
     def dragEnterEvent(self, event):
         if not self.jobs.active and event.mimeData().hasUrls():
             event.acceptProposedAction()
-            if self.pages.currentIndex() in (3, 4):
+            if self.pages.currentIndex() in (3, 4, 5, 6):
                 return
             self.show_page(0)
             self.zone_over(True)
@@ -406,6 +415,13 @@ class Window(QMainWindow):
                 and paths[0].lower().endswith(".json")
             ):
                 self.resume_review(paths[0])
+            elif paths and self.pages.currentIndex() == 6:
+                self.comparison.drop_files(paths)
+            elif paths and self.pages.currentIndex() == 5:
+                if len(paths) == 1 and Path(paths[0]).suffix.casefold() == ".xlsx":
+                    self.offers.load_path(Path(paths[0]))
+                else:
+                    QMessageBox.information(self, "请核对报价表", "请拖入一份软件生成的 XLSX 报价工作簿。")
             elif paths and self.pages.currentIndex() == 4:
                 self.naming.drop_files(paths)
             elif paths and self.pages.currentIndex() == 3:
@@ -524,6 +540,8 @@ class Window(QMainWindow):
             self.cabinet.reader.stop()
         if self.offers:
             self.offers.reader.stop()
+        if self.comparison:
+            self.comparison.reader.stop()
         self.settings.api.stop()
         event.accept()
 

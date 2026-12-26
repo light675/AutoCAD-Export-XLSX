@@ -122,7 +122,7 @@ def write_rates(ws, lines, prices=None):
     ws.row_dimensions[3].height = 24
     ws.row_dimensions[4].height = 29
     span(ws, 1, 1, last - 2, "分类单价（元）", bg=INK, color=PAPER, bold=True, size=15, indent=1)
-    link(span(ws, 1, last - 1, last, "返回报价表", bg=TEAL, align="center"), QUOTE, "I10", dark=True)
+    link(span(ws, 1, last - 1, last, "返回报价表", bg=MINT, align="center"), QUOTE, "I10")
     span(
         ws,
         2,
