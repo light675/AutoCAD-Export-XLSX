@@ -29,7 +29,7 @@ def worker(connection, source, folder, project):
         # 临时 XML 也保存在本次工作目录中，意外停止时由父进程一并清理。
         with tempfile.TemporaryDirectory(dir=folder, prefix=".writing-") as scratch:
             tempfile.tempdir = scratch
-            result = export_to_stage(source, folder, project, progress)
+            result = export_to_stage(source, folder, project, progress, with_locator=True)
         connection.send(("done", result))
     except MemoryError:
         connection.send(("error", "内存不足，请关闭占用内存较多的程序，或在 CAD 中拆分图纸。"))

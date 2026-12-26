@@ -242,6 +242,12 @@ def make_result(source: Path, workbook: Path, tables, lines, project: Project):
     from csv_to_quote_xlsx import REPORT_VIEWS
 
     result = Result(source.name, workbook.name, statistics(tables, lines))
+    if tables.locator:
+        result.locator = tables.locator
+        keys = ("布局", "图框ID", "图框Handle", "文字Handle", "部件编号", "原始行")
+        result.sources = [
+            {k: str(line.source.get(k, ""))[:600] for k in keys} for line in lines[:PREVIEW_LIMIT]
+        ]
     from dataclasses import asdict
 
     from drawing.cabinet.layout import outlines

@@ -357,78 +357,27 @@ def extract_blocks_summary(
     mat_name_to_codes: dict[str, set[str]] = defaultdict(set)
     other_counter = Counter()
 
+    from drawing.block_labels import describe
+
     for block in blocks:
-        bname, layer = block.name, block.layer
-        if layer == "PH-页码编号" or bname == "A$C1D996BF6":
+        item = describe(block)
+        if item is None:
             continue
-        attrs, attr_pts = block.attrs, block.points
-        if bname == "dop_材料标注":
-            cat = attrs.get("NUM1", "")
-            seq = attrs.get("NUM2", "")
-            mname = attrs.get("NUM3", "")
-            code = f"{cat}-{seq}" if cat and seq else (cat or seq)
-            if code and mname:
-                mat_code_to_names[code].add(mname)
-                mat_name_to_codes[mname].add(code)
-            key = ("材料标注", bname, code, mname)
+        if item.category == "材料标注":
+            if item.code and item.value:
+                mat_code_to_names[item.code].add(item.value)
+                mat_name_to_codes[item.value].add(item.code)
+            key = (item.category, block.name, item.code, item.value)
             mat_counts[key] += 1
-            mat_layers[key].add(layer)
+            mat_layers[key].add(block.layer)
             continue
-
-        if bname == "dop_门表索引号":
-            code = attrs.get("NUM2", "")
-            sub = attrs.get("NUM1", "")
-            label = f"{code}-{sub}" if code and sub else (code or sub)
-            other_counter[("门表索引", bname, layer, label, "", "")] += 1
-            continue
-
-        if bname == "dop_地坪标高":
-            other_counter[("地坪标高", bname, layer, "", attrs.get("NUM", ""), "")] += 1
-            continue
-
-        if bname == "dop_立面标高1":
-            other_counter[("立面标高", bname, layer, "", attrs.get("1", ""), "")] += 1
-            continue
-
-        if bname == "dop_壁灯":
-            other_counter[("灯具符号", bname, layer, "", "壁灯", "")] += 1
-            continue
-
-        if bname.startswith("*U") and attrs:
-            vals = list(attrs.values())
-            title_val = attrs.get("立面图", "") or attrs.get("图名", "")
-            scale_val = attrs.get("Scale:1:30", "") or next((v for v in vals if "Scale:" in v), "")
-            idx_a = attrs.get("A", "")
-            num2 = attrs.get("NUM2", "") or attrs.get("XX-XX-XX", "") or attrs.get("图号", "")
-            num1 = attrs.get("NUM1", "") or attrs.get("1", "")
-
-            if title_val or num2:
-                tag_str = ""
-                if title_val:
-                    tag_code = f"#{idx_a}" if idx_a else ""
-                    tag_str = f"{title_val}{(' ' + tag_code) if tag_code else ''}"
-                    other_counter[("图名/大样标题", bname, layer, tag_code, title_val, scale_val)] += 1
-                else:
-                    tag_str = f"{num2}-{num1}" if num1 else num2
-                    other_counter[("立面/节点索引", bname, layer, tag_str, "", "")] += 1
-
-                # 同时用插入点和属性文字坐标（带 5% 边距）匹配所属图框
-                matched_fr = None
-                for ax, ay in attr_pts:
-                    matched_fr = find_enclosing_frame(ax, ay, frames_asc, margin_ratio=0.05)
-                    if matched_fr:
-                        break
-                if matched_fr and tag_str:
-                    matched_fr.titles.append(tag_str)
-                continue
-
-            joined = " | ".join(f"{k}={v}" for k, v in sorted(attrs.items()))
-            other_counter[("其他动态块", bname, layer, "", joined, "")] += 1
-            continue
-
-        if attrs:
-            joined = " | ".join(f"{k}={v}" for k, v in sorted(attrs.items()))
-            other_counter[("其他带属性块", bname, layer, "", joined, "")] += 1
+        other_counter[(item.category, block.name, block.layer, item.code, item.value, item.extra)] += 1
+        if item.title:
+            for ax, ay in block.points:
+                frame = find_enclosing_frame(ax, ay, frames_asc, margin_ratio=0.05)
+                if frame:
+                    frame.titles.append(item.title)
+                    break
 
     rows = []
     for (cat, bname, code, mname), qty in sorted(mat_counts.items()):
@@ -541,6 +490,7 @@ class ExportTables:
     contacts: list[dict] = field(default_factory=list)
     geometry_notes: list[dict] = field(default_factory=list)
     cabinet: CabinetReport | None = None
+    locator: bytes = field(default=b"", repr=False)
 
     @property
     def outside(self):
@@ -710,7 +660,9 @@ def collect_cuts(drawing: Drawing, frames: list[FrameInfo], tables: ExportTables
                     "布局": drawing.layout,
                     "文字图层": anchor.layer,
                     "文字Handle": anchor.handle,
-                    "识别来源": {"块属性表": "属性字段", "原生表格": "原生表格"}.get(anchor.source, "表格字段")
+                    "识别来源": {"块属性表": "属性字段", "原生表格": "原生表格"}.get(
+                        anchor.source, "表格字段"
+                    )
                     if it.get("structured")
                     else (anchor.source if fr else "框外" + anchor.source),
                     "_pending": it["pending"],
@@ -1185,6 +1137,7 @@ def analyze_dxf(
     layouts=(),
     drawing_unit="mm",
     progress=None,
+    with_locator=False,
 ) -> ExportTables:
     print(f"\n正在读取 {dxf_path.name}", flush=True)
     if progress:
@@ -1204,6 +1157,16 @@ def analyze_dxf(
     if progress:
         progress("整理板件、材料与版本")
     tables = build_tables(drawings)
+    if with_locator:
+        from drawing.locator.index import encode
+
+        if progress:
+            progress("生成图框与标注定位图")
+        try:
+            tables.locator = encode(selected, drawings, tables.full, drawing_unit)
+        except (MemoryError, OverflowError, ValueError, ArithmeticError, TypeError):
+            # DXF 的定位图可选，不能阻止已识别明细的输出。
+            tables.locator = b""
     from drawing.cabinet.dxf import Reader
     from drawing.cabinet.report import attach
 
@@ -1245,7 +1208,11 @@ def process_dxf(
     drawing_unit="mm",
 ) -> ExportTables:
     tables = analyze_dxf(
-        dxf_path, frame_layers=frame_layers, part_layers=part_layers, layouts=layouts, drawing_unit=drawing_unit
+        dxf_path,
+        frame_layers=frame_layers,
+        part_layers=part_layers,
+        layouts=layouts,
+        drawing_unit=drawing_unit,
     )
     write_reports_csv(dxf_path, tables, output_dir or dxf_path.parent, skip_empty=skip_empty)
     return tables

@@ -61,6 +61,37 @@ def names_test(samples, root, window):
     return {"names": len(changes), "ambiguous": len(plan.alternatives)}
 
 
+def locator_test(samples, root, window, app):
+    from PySide6.QtCore import Qt
+
+    from .pipeline import export_to_stage
+    from .ui.locator import Locator
+
+    stage = root / "locator"
+    stage.mkdir()
+    result = export_to_stage(samples / examples.DEMO_NAME, stage, Project(), with_locator=True)
+    require(result.locator and len(result.sources) == 8, "缺少定位索引")
+    window.results.set_results([("练习", result)])
+    window.show_page(1)
+    window.results.data.click()
+    window.results.search.setText("B03")
+    require(len(window.results.model.order) == 2, "未找到两个同编号候选")
+    dialog = Locator(window, result.locator, window.results.source_row())
+    try:
+        dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        dialog.show()
+        app.processEvents()
+        require(
+            dialog.canvas.selected is not None and dialog.frame_btn.isEnabled(), "过滤后的明细丢失图框或标注"
+        )
+        require(dialog.sheet.marks[dialog.canvas.selected].codes == ["B03"], "定位到了其他编号")
+        dialog.show_frame()
+        require(not dialog.canvas.grab().isNull(), "简图渲染失败")
+        return {"located": len(result.sources), "marks": len(dialog.sheet.marks)}
+    finally:
+        dialog.close()
+
+
 def cabinet_test(samples, root, window):
     from .cabinet.checks import check_assembly
     from .cabinet.exchange import read_model
@@ -97,6 +128,7 @@ def run(app, owner, folder):
         window.show()
         samples = examples.create_examples(root)
         report = scan_test(samples, root)
+        report.update(locator_test(samples, root, window, app))
         report.update(names_test(samples, root, window))
         app.processEvents()
         report.update(cabinet_test(samples, root, window))

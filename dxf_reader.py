@@ -39,6 +39,8 @@ class TextItem:
     handle: str
     layer: str = ""
     source: str = "文字"
+    angle: float = 0.0
+    alignment: int = 1
 
 
 @dataclass
@@ -67,6 +69,7 @@ class BlockInfo:
     attrs: dict[str, str]
     points: list[tuple[float, float]]
     handle: str
+    height: float = 0.0
 
 
 @dataclass
@@ -160,7 +163,10 @@ def dedupe_ring_points(pts: list[tuple[float, float]], tol: float = 1e-3) -> lis
     for p in pts[1:]:
         if math.hypot(p[0] - cleaned[-1][0], p[1] - cleaned[-1][1]) > tol:
             cleaned.append(p)
-    if len(cleaned) >= 2 and math.hypot(cleaned[0][0] - cleaned[-1][0], cleaned[0][1] - cleaned[-1][1]) <= tol:
+    if (
+        len(cleaned) >= 2
+        and math.hypot(cleaned[0][0] - cleaned[-1][0], cleaned[0][1] - cleaned[-1][1]) <= tol
+    ):
         cleaned.pop()
     return cleaned
 
@@ -245,7 +251,11 @@ def line_rectangles(layer: str, segments: list[tuple]) -> list[PolyShape]:
         if len(pts) != 4 or start not in edges[pts[-1]] or any(len(edges[p]) != 2 for p in pts):
             continue
         shape = make_poly_shape(layer, pts, True, handles[start, pts[1]])
-        if shape and shape.area > 0 and math.isclose(shape.area, shape.min_side * shape.max_side, rel_tol=1e-5):
+        if (
+            shape
+            and shape.area > 0
+            and math.isclose(shape.area, shape.min_side * shape.max_side, rel_tol=1e-5)
+        ):
             shapes.append(shape)
             seen.update(pts)
     return shapes
@@ -330,7 +340,20 @@ def scan_layout(layout, frame_layers=FRAME_LAYERS, part_layers=PROCESS_LAYERS, d
                 x, y = xy(entity.dxf.insert if multi else get_text_anchor(entity))
                 height = (entity.dxf.char_height if multi else entity.dxf.height) or 1.0
                 source = "块内文字" if ancestors else "文字"
-                drawing.texts.append(TextItem(x, y, height * scale, content, multi, handle, layer, source))
+                # 定位图只读文字方向，不改变图框归属和解析坐标。
+                angle, alignment = 0.0, 1 if multi else 7
+                try:
+                    turning = entity.get_rotation() if multi else entity.dxf.get("rotation", 0)
+                    a = math.radians(turning)
+                    dx, dy = math.cos(a), math.sin(a)
+                    angle = math.degrees(math.atan2(dx * u.y + dy * v.y, dx * u.x + dy * v.x))
+                    if multi:
+                        alignment = entity.dxf.attachment_point
+                except (ArithmeticError, ValueError, TypeError, AttributeError):
+                    pass
+                drawing.texts.append(
+                    TextItem(x, y, height * scale, content, multi, handle, layer, source, angle, alignment)
+                )
             elif kind == "INSERT":
                 name = entity.dxf.name
                 if is_xref_name(name) or is_xref_name(layer):
@@ -363,11 +386,13 @@ def scan_layout(layout, frame_layers=FRAME_LAYERS, part_layers=PROCESS_LAYERS, d
                         break
                     key = handle + (f"[{n}]" if n else "")
                     attrs, points = {}, [xy(ins.dxf.insert)]
+                    text_height = 0
                     for att in ins.attribs:
                         tag = att.dxf.tag.strip()
                         val = clean_cad_text(att.dxf.text)
                         if not tag or not val:
                             continue
+                        text_height = max(text_height, (att.dxf.height or 0) * scale)
                         attrs[tag] = val
                         ax, ay = xy(get_text_anchor(att))
                         points.append((ax, ay))
@@ -388,7 +413,7 @@ def scan_layout(layout, frame_layers=FRAME_LAYERS, part_layers=PROCESS_LAYERS, d
                             )
                         )
                     if attrs or name == "dop_壁灯":
-                        drawing.blocks.append(BlockInfo(name, layer, attrs, points, key))
+                        drawing.blocks.append(BlockInfo(name, layer, attrs, points, key, text_height))
                     if children and expanded <= MAX_BLOCK_ENTITIES:
                         try:
                             matrix = ins.matrix44() @ transform

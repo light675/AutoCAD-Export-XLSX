@@ -145,6 +145,10 @@ class Results(QWidget):
         self.selector.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.selector.currentIndexChanged.connect(self.choose)
         tools.addWidget(self.selector, 1)
+        self.locate = button("定位图纸", self.open_plan, "flat", "search")
+        self.locate.setToolTip("在原图的简化布局中查看所选记录，或搜索编号、图层和原文")
+        self.locate.hide()
+        tools.addWidget(self.locate)
         self.review_scan = button("对照原图", self.open_scan, "flat", "search")
         self.review_scan.hide()
         tools.addWidget(self.review_scan)
@@ -305,6 +309,7 @@ class Results(QWidget):
         self.success.setVisible(not failed)
         self.folder.setEnabled(not failed)
         self.book.setEnabled(not failed)
+        self.locate.setVisible(not failed and bool(result.locator))
         self.review_scan.setVisible(not failed and bool(result.counts.get("ocr_pages")))
         self.cabinet.setVisible(not failed and bool(result.counts.get("spatial") or result.outlines))
         if failed:
@@ -467,6 +472,23 @@ class Results(QWidget):
 
     def copy(self):
         QApplication.clipboard().setText(self.detail.toPlainText())
+
+    def source_row(self):
+        index = self.table.currentIndex()
+        if not self.current or not index.isValid() or not 0 <= index.row() < len(self.model.order):
+            return {}
+        number = self.model.order[index.row()]
+        if self.issues.isChecked():
+            return self.current.issues[number]
+        if self.preview.currentText() == "下料明细" and number < len(self.current.sources):
+            return self.current.sources[number]
+        return dict(zip(self.model.headers, self.model.rows[number]))
+
+    def open_plan(self):
+        if self.current and self.current.locator:
+            from drawing.ui.locator import open_locator
+
+            open_locator(self, self.current.locator, self.source_row())
 
     def open_scan(self):
         if self.current:

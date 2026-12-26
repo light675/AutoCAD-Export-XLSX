@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from desktop_models import DEMO_NAME, Project, Result
+from drawing.sample_plan import sample_drawing as sample_drawing
 from drawing.scans.types import SCAN_SUFFIXES
 from export_cli import unused
 
@@ -58,37 +59,6 @@ class HandleWarnings(logging.Handler):
             self.duplicates.add(match[1])
 
 
-def sample_drawing(path):
-    """示例只含虚构的板件和图框。生成的 DXF 与用户图纸走相同的完整流程。"""
-    import ezdxf
-
-    doc = ezdxf.new("R2010", units=4)
-    layout = doc.modelspace()
-    doc.layers.add("图框", color=3)
-    for i, body in enumerate(
-        [
-            r"B01 电视柜\P侧板 800×400×18=2 两面封边\P底板 1.8m×40cm×18mm=1",
-            r"D02 收边条 1800*55*18=3",
-            r"B03 层板 860×350×18=2",
-            r"B03 层板 880×350×18=2",
-            r"HB05 门板 800×420×18=两扇 现场复尺",
-            r"T08 顶板 1800×410×18",
-            r"背板 1760×760×9=1",
-        ]
-    ):
-        x = (i % 3) * 1300
-        y = -(i // 3) * 900
-        layout.add_lwpolyline(
-            [(x, y), (x + 1000, y), (x + 1000, y + 600), (x, y + 600)],
-            close=True,
-            dxfattribs={"layer": "图框"},
-        )
-        layout.add_text("下单日期 2026-06-18", dxfattribs={"insert": (x + 50, y + 640), "height": 16})
-        layout.add_mtext(body, dxfattribs={"insert": (x + 60, y + 450), "char_height": 18})
-    layout.add_text("备用条 450×30×12=2", dxfattribs={"insert": (-500, 100), "height": 12})
-    doc.saveas(path)
-
-
 @dataclass
 class Parsed:
     source: Path
@@ -105,7 +75,12 @@ class Parsed:
 
 
 def parse(
-    source: Path | None, project: Project, stage: Path | None = None, progress=lambda _: None
+    source: Path | None,
+    project: Project,
+    stage: Path | None = None,
+    progress=lambda _: None,
+    *,
+    with_locator=False,
 ) -> Parsed:
     """从源文件组装完整证据表。stage 为可选的样例和扫描复核附件目录。"""
     from drawing.parts_import import read_parts
@@ -161,6 +136,7 @@ def parse(
                 layouts=project.layouts,
                 drawing_unit=project.unit,
                 progress=progress,
+                with_locator=with_locator,
             )
         finally:
             log.removeHandler(warnings)
@@ -200,6 +176,8 @@ def write(parsed: Parsed, lines: list[Line], stage: Path, progress=lambda _: Non
     return make_result(source, workbook, tables, lines, project)
 
 
-def export_to_stage(source: Path | None, stage: Path, project: Project, progress=lambda _: None) -> Result:
-    parsed = parse(source, project, stage, progress)
+def export_to_stage(
+    source: Path | None, stage: Path, project: Project, progress=lambda _: None, *, with_locator=False
+) -> Result:
+    parsed = parse(source, project, stage, progress, with_locator=with_locator)
     return write(parsed, parsed.check(progress), stage, progress)
