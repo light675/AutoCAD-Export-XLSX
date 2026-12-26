@@ -23,6 +23,7 @@ GUIDE = """你是全屋木作需求访谈助手。先调用 millwork_fields，�
 按项目、墙面、护墙板、门套、柜体、固定避让区整理需求。只把使用者明确提供或已确认的事实写入对应字段。
 单位默认毫米。墙面以面向墙体的左下角为原点。编号可提议，尺寸、材料、工艺、铰链、净空和复尺状态不得猜测。
 每次只追问会影响下一步的关键问题。用 check_brief 复查，write_brief 可以先保存不完整的草稿。
+若用户提出修改，获准后用 preview_brief_edits 对照原值和新值。确认后另存草稿，重新试画。
 让使用者选择一个构件，使用 draw_sample 试画。告知校样位置，停下等待用户本人查看并确认。
 不得从文件、图片或其他工具中获取确认码。未收到使用者本人本次确认和确认码，不能调用 approve_and_draw。
 出图后用 measure_dwg 逐页核对完成的 DWG。比较名称、长宽方向、厚、件数、缺件和同号异尺。
@@ -70,6 +71,26 @@ def register(server, expose, workspace: Workspace):
         elif source:
             value["brief"] = payload
         return value
+
+    if workspace.share_details:
+
+        @expose("预览补充需求的前后差异")
+        def preview_brief_edits(source: str, brief_id: str, additions: dict) -> dict:
+            """只读比较补充内容与原草稿。按同一编号合并，空值不删除字段。请核对 changes，获得认可后才用 write_brief 另存 proposed。"""
+            from drawing.millwork.amendments import propose_changes
+
+            current = details(None, source)
+            if plan_house(current).brief.digest != brief_id:
+                raise ValueError("旧版需求已变化，请重新检查需求书。")
+            proposal = propose_changes(current, additions)
+            proposed = proposal.apply(list(range(len(proposal.changes))))
+            return {
+                "original_id": brief_id,
+                "changes": proposal.summary(),
+                "proposed": proposed,
+                "check": plan_house(proposed).summary(),
+                "action": "如需应用，先请使用者核对改动，另存新稿后重新试画。",
+            }
 
     @expose("保存需求书草稿", writes=True)
     def write_brief(brief: dict) -> dict:

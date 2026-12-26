@@ -198,6 +198,29 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await c.call_tool("apply_names", {**args, "confirmed": True})).is_error)
             self.assertEqual(len(list((self.root / FOLDER).iterdir())), 1)
 
+    async def test_update_preview_writes_no_files_or_customer_data_without_permission(self):
+        brief = example()
+        path = save_json(brief, self.root / "旧稿.json")
+        before = path.read_bytes()
+        args = dict(
+            source=path.name,
+            brief_id=plan_house(brief).brief.digest,
+            additions={"cabinets": [{"id": "C01", "width": 1500}]},
+        )
+        async with self.client() as c:
+            self.assertNotIn("preview_brief_edits", {t.name for t in (await c.list_tools()).tools})
+        async with self.client(share_details=True) as c:
+            preview = await self.call(c, "preview_brief_edits", **args)
+            self.assertEqual(preview["changes"][0]["before"], 1540)
+            self.assertTrue(preview["check"]["ready_for_sample"])
+            self.assertNotEqual(preview["original_id"], preview["check"]["brief_id"])
+            self.assertEqual(preview["proposed"]["cabinets"][0]["width"], 1500)
+            self.assertTrue(
+                (await c.call_tool("preview_brief_edits", {**args, "brief_id": "stale"})).is_error
+            )
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(list(self.root.iterdir()), [path])
+
     async def test_changed_word_cannot_be_silently_ignored(self):
         from drawing.millwork.form import save_form
 

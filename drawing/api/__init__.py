@@ -11,6 +11,7 @@ from drawing.cabinet.report import export_workbook as export_cabinet
 from drawing.cad_query import CadReader
 from drawing.correction.plan import create as plan_corrections
 from drawing.correction.write import store_copy as save_corrected_copy
+from drawing.millwork.amendments import propose_changes
 from drawing.millwork.fields import field_guide
 from drawing.millwork.fields import template as brief_template
 from drawing.millwork.form import load_form, save_form
@@ -66,6 +67,7 @@ __all__ = [
     "load_form",
     "save_form",
     "plan_house",
+    "propose_changes",
     "local_notes",
     "request_notes",
     "make_sample",

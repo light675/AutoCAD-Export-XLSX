@@ -30,13 +30,15 @@ from .tasks import ReaderJob
 
 
 class Interview(QDialog):
-    def __init__(self, parent, config):
+    def __init__(self, parent, config, existing=None):
         super().__init__(parent)
         self.setWindowTitle("对话整理需求")
         area = self.screen().availableGeometry()
         self.resize(min(920, area.width() - 40), min(695, area.height() - 56))
         self.config = config
         self.payload = None
+        self.existing = existing
+        self.merged = False
         self.notes = None
         self.loading = False
         self.job = ReaderJob(self, "正在整理沟通记录，可以取消…")
@@ -75,7 +77,7 @@ class Interview(QDialog):
         box.addWidget(self.info)
         box.addWidget(
             label(
-                "每次整理会建立一份新草稿。请删去无关身份信息和未采纳的旧方案。整理结果需你确认，缺项可以稍后在表单补充。",
+                "可按编号补充当前需求，也能建立新草稿。请删去无关身份信息和未采纳的旧方案，缺项可以稍后在表单补充。",
                 "note",
                 wrap=True,
             )
@@ -167,7 +169,12 @@ class Interview(QDialog):
         line.addWidget(button("勾选无提示项", lambda: self.select(True), "flat"))
         line.addWidget(button("清空勾选", lambda: self.select(False), "flat"))
         line.addStretch()
-        self.apply = button("带入新草稿", self.accept, "primary", "ok")
+        self.fresh = button("另建草稿", self.create_new, "flat")
+        self.fresh.setVisible(self.existing is not None)
+        line.addWidget(self.fresh)
+        self.apply = button(
+            "对照当前需求" if self.existing is not None else "带入新草稿", self.accept, "primary", "ok"
+        )
         line.addWidget(self.apply)
         box.addLayout(line)
         return card
@@ -262,18 +269,54 @@ class Interview(QDialog):
             problems = read(self.payload).issues
         except ValueError as exc:
             self.counts.setText(str(exc))
+            self.fresh.setEnabled(False)
             self.apply.setEnabled(False)
             self.payload = None
             return
         text = f"已勾选 {len(chosen)} / {len(self.notes.facts)} 项"
-        if problems:
+        if self.existing is not None:
+            from drawing.millwork.amendments import propose_changes
+
+            try:
+                proposal = propose_changes(self.existing, self.payload)
+                text += f"   ·   对照当前表单有 {len(proposal.changes)} 项变化，下一步选择要合并的字段。"
+            except ValueError as exc:
+                text += "   ·   " + str(exc)
+            problems = []
+        elif problems:
             text += f"   ·   还有 {len(problems)} 项待处理。{problems[0].message}"
         else:
             text += "   ·   已填全必填项，下一步检查定位和结构。"
         self.counts.setText(text)
-        self.counts.setToolTip("\n".join(p.message for p in problems[:20]))
+        self.counts.setToolTip("\n".join(p.message for p in problems[:20]) if problems else text)
+        self.fresh.setEnabled(bool(chosen))
         self.apply.setEnabled(bool(chosen))
 
-    def accept(self):
+    def create_new(self):
         if self.stack.currentIndex() == 1 and self.apply.isEnabled() and self.payload:
             super().accept()
+
+    def accept(self):
+        if self.stack.currentIndex() != 1 or not self.apply.isEnabled() or not self.payload:
+            return
+        if self.existing is not None:
+            from drawing.millwork.amendments import propose_changes
+
+            from .wood_changes import ChangesDialog
+
+            try:
+                proposal = propose_changes(self.existing, self.payload)
+            except ValueError as exc:
+                QMessageBox.warning(self, "请核对编号", str(exc))
+                return
+            if not proposal.changes:
+                QMessageBox.information(self, "需求相同", "已选字段与当前需求一致，不需要合并。")
+                return
+            compare = ChangesDialog(self, proposal)
+            approved = compare.exec() == QDialog.Accepted
+            compare.deleteLater()
+            if not approved:
+                return
+            self.payload = compare.payload
+            self.merged = True
+        super().accept()

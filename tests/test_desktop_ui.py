@@ -146,6 +146,23 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(model.key.text(), "")
         self.assertFalse(model.send.isEnabled())
 
+    def test_amendments_default_to_keeping_existing_values(self):
+        from PySide6.QtCore import Qt
+
+        from drawing.millwork.amendments import propose_changes
+        from drawing.millwork.fields import example
+        from drawing.ui.wood_changes import ChangesDialog
+
+        change = {"cabinets": [{"id": "C01", "width": 1500}]}
+        view = ChangesDialog(self.w, propose_changes(example(), change))
+        self.addCleanup(view.close)
+        self.assertFalse(view.use.isEnabled())
+        self.assertEqual(view.payload["cabinets"][0]["width"], 1540)
+        view.table.item(0, 0).setCheckState(Qt.Checked)
+        self.assertTrue(view.use.isEnabled())
+        self.assertEqual(view.payload["cabinets"][0]["width"], 1500)
+        self.assertEqual(view.payload["walls"], example()["walls"])
+
     def test_feedback_dialog_repeated_cancel_accept_and_filter(self):
         from PySide6.QtCore import Qt, QTimer
         from PySide6.QtWidgets import QDialog

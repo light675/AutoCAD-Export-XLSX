@@ -203,15 +203,17 @@ class WoodPage(QWidget):
     def interview(self):
         from .interview import Interview
 
-        dialog = Interview(self, self.model_config)
+        current = self.editor.payload()
+        dialog = Interview(self, self.model_config, current if current != template() else None)
         accepted = dialog.exec() == QDialog.Accepted
         self.model_config = dialog.config
-        data = dialog.payload
+        data, merged = dialog.payload, dialog.merged
         dialog.deleteLater()
         if not accepted or not data:
             return
         if (
-            self.editor.payload() != template()
+            not merged
+            and current != template()
             and QMessageBox.question(
                 self,
                 "建立新草稿",

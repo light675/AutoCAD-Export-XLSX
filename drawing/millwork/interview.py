@@ -291,6 +291,7 @@ def _labelled(section, phrase):
         return None
     width, field = max(candidates, key=lambda x: x[0])
     raw = re.sub(r"^\s*(?:为|是|[:=])?\s*", "", phrase[width:]).strip()
+    raw = re.sub(r"^(?:改成|改为)\s*", "", raw)
     if field.kind in {"count", "mm"}:
         # 只去除不确定词，保留原始数字和单位。原句仍触发待确认提示。
         raw = re.sub(r"^(?:约为?|大概|暂定)\s*|\s*(?:左右|上下|[?？])$", "", raw)
