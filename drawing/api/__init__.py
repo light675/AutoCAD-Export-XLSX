@@ -12,6 +12,7 @@ from drawing.naming.offline import LocalModel
 from drawing.naming.offline import infer as local_suggestions
 from drawing.naming.provider import Config as ModelConfig
 from drawing.naming.provider import request_names, safe_rows
+from drawing.naming.report import write_review
 from drawing.naming.save import write_names
 from drawing.naming.suggest import plan_names
 from drawing.scans.types import ScanSettings
@@ -40,5 +41,6 @@ __all__ = [
     "request_names",
     "safe_rows",
     "write_names",
+    "write_review",
     "plan_names",
 ]

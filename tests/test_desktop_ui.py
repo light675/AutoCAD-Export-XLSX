@@ -199,6 +199,43 @@ class WindowTests(unittest.TestCase):
         w.show_page(4)
         self.assertIs(w.pages.currentWidget(), p)
 
+    def test_name_conflicts_require_explicit_choice(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QComboBox
+
+        from desktop_app import Qt
+        from drawing.naming.suggest import plan_names
+        from drawing.naming.types import Suggestion
+
+        self.w.show_page(4)
+        p = self.w.naming
+        path = self.root / "明细.csv"
+        path.write_text("长边,短边,数量,备注\n810,390,1,左侧板\n", encoding="utf8")
+        p.loaded(plan_names(path))
+        p.model.apply_ai({"S1R2": Suggestion("S1R2", "右侧板", 0.99, "AI 建议", "示例")})
+        p.confirm.click()
+        self.assertFalse(p.save.isEnabled())
+        self.assertTrue(p.report.isEnabled())
+        p.filter.setCurrentIndex(3)
+        p.search.setText("右侧板")
+        self.assertEqual(len(p.model.visible), 1)
+        index = p.model.index(0, 2)
+        p.table.edit(index)
+        self.app.processEvents()
+        edit = p.table.findChild(QComboBox)
+        self.assertEqual(edit.currentIndex(), -1)
+        self.assertEqual(edit.count(), 2)
+        QTest.keyClick(edit, Qt.Key_Escape)
+        self.app.processEvents()
+        self.assertFalse(p.model.accepted)
+        p.table.edit(index)
+        self.app.processEvents()
+        edit = next(e for e in p.table.findChildren(QComboBox) if e.isVisible())
+        edit.setCurrentIndex(0)
+        edit.activated.emit(0)
+        self.app.processEvents()
+        self.assertEqual(p.model.changes(), {"S1R2": "左侧板"})
+
     def test_sample_review_and_forget(self):
         from desktop_app import Qt, Window
 

@@ -68,6 +68,10 @@ class Item:
     material: str = ""
     linked: tuple[tuple[str, int, int], ...] = ()
     paired_name: str = ""
+    frame_handle: str = ""
+    layout: str = ""
+    title: str = ""
+    from_reference: bool = False
 
     @property
     def missing(self):

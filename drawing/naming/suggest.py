@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from cutlist_parser import parse_block_cutlist
 
+from .frames import Frames, normalize_handle
 from .neighbors import Neighbors
-from .source import Source, as_item, inspect_table
+from .source import Source, as_item, checksum, inspect_table
 from .terms import ALIASES, terms
 from .types import Item, Suggestion, checked_name
 
@@ -85,7 +86,9 @@ def _compatible(n1, n2):
 
 class Catalog:
     def __init__(self, known: list[Item]):
+        self.frames = Frames()
         self.by_exact = defaultdict(Counter)
+        self.framed = set()
         self.by_size = defaultdict(Counter)
         self.by_shape = defaultdict(Counter)
         self.by_code = defaultdict(Counter)
@@ -94,12 +97,15 @@ class Catalog:
             name = _safe(row.name)
             if not name:
                 continue
+            self.frames.add(row, name)
             code, dims = row.clean_code, row.dimensions
             if code:
                 self.by_code[code][name] += 1
             if dims:
                 if code:
                     self.by_exact[code, dims][name] += 1
+                    if normalize_handle(row):
+                        self.framed.add((code, dims))
                 self.by_size[dims][name] += 1
                 self.by_shape[dims[:2]][name] += 1
                 samples.append(row)
@@ -118,14 +124,48 @@ class Catalog:
         strong = self.by_exact.get((code, dims), {})
         exact = _single(strong)
         raw_terms = list(dict.fromkeys(terms(item.raw) + terms(item.notes)))
+        frame_matches = self.frames.matches(item)
         if explicit:
+            if frame_matches and not any(_compatible(explicit, x) for x in frame_matches):
+                return None, list(dict.fromkeys([explicit, *frame_matches]))[:8]
             if exact and not _compatible(explicit, exact):
                 return None, [explicit, exact]
             return result(explicit, 0.98, "原文标注", "原始标注中的名称与本行尺寸对应。")
+        if frame_matches and (
+            len(frame_matches) > 1 or (exact and not all(_compatible(exact, x) for x in frame_matches))
+        ):
+            return None, list(dict.fromkeys([*frame_matches, *strong, *raw_terms]))[:8]
         if exact and dims and all(dims):
-            if raw_terms and not any(_compatible(exact, x) for x in raw_terms):
+            if raw_terms and not all(_compatible(exact, x) for x in raw_terms):
                 return None, list(dict.fromkeys([exact, *raw_terms]))
+            if normalize_handle(item) and (code, dims) in self.framed and not frame_matches:
+                return result(
+                    exact,
+                    0.79,
+                    "跨框同规格",
+                    "编号和三项规格相同，图框信息却无法对应。请复核图纸和安装位置。",
+                )
             return result(exact, 0.96, "同号同规格", "参考记录中编号和三项规格均匹配，已知名称唯一。")
+        if frame_matches:
+            name, (delta, known) = next(iter(frame_matches.items()))
+            if len(raw_terms) > 1 or (raw_terms and not _compatible(name, raw_terms[0])):
+                return None, list(dict.fromkeys([name, *raw_terms]))[:8]
+            origin = "参考" if known.from_reference else "原表"
+            location = (
+                f"DXF 明细第 {known.row} 项" if known.sheet == "DXF" else f"{known.sheet} 第 {known.row} 行"
+            )
+            reason = f"{origin} {location} · 图框 {item.frame_handle}，长短边最大相差 {delta:g} mm。请核实来自同一原图。"
+            if (
+                raw_terms == [name]
+                and name != "整柜"
+                and any(ALIASES.get(x.strip().casefold()) == name for x in (item.raw, item.notes))
+            ):
+                return result(name, 0.92, "部件标注", "本行明确标注该名称。" + reason)
+            if not dims[2]:
+                reason += " 本行缺少厚度。"
+            if delta:
+                return result(name, 0.73, "同框近似", reason)
+            return result(name, 0.87, "同框同尺寸", reason)
         if len(raw_terms) > 1:
             return None, raw_terms
         if len(raw_terms) == 1:
@@ -195,6 +235,9 @@ def plan_names(path: Path, reference: Path | None = None) -> Plan:
         ref = Path(reference)
         if ref.samefile(source.path):
             raise ValueError("原表已自动参与匹配，无需再次指定为参考文件。")
-        additional = [r for r in reference_rows(ref) if not r.missing]
+        source.reference = ref
+        source.reference_digest = checksum(ref)
+        additional = [replace(r, from_reference=True) for r in reference_rows(ref) if not r.missing]
+        source.check_current()
     predictions, ambiguous = suggest(source.rows, additional)
     return Plan(source, predictions, ambiguous, len(additional))

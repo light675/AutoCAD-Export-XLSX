@@ -25,12 +25,16 @@ class Source:
     headers: dict[str, Header]
     rows: list[Item]
     skipped: list[str]
+    reference: Path | None = None
+    reference_digest: str = ""
 
     @property
     def missing(self):
         return [item for item in self.rows if item.missing]
 
     def check_current(self):
+        if self.reference and checksum(self.reference) != self.reference_digest:
+            raise ValueError("参考资料已变化，请重新分析后再使用这些建议。")
         if checksum(self.path) != self.digest:
             raise ValueError("原表在分析后发生了变化。请重新读取，以免把名称写入错误的行。")
 
@@ -65,6 +69,9 @@ def as_item(record: dict, key: str, sheet: str, row: int, column: int) -> Item:
         str(record.get("图层") or record.get("文字图层") or "")[:512],
         str(record.get("图框ID") or "")[:120],
         str(record.get("材料") or "")[:100],
+        frame_handle=str(record.get("图框Handle") or "").strip()[:80],
+        layout=str(record.get("布局") or "").strip()[:120],
+        title=str(record.get("所属图号/标题") or "").strip()[:160],
     )
 
 
@@ -125,6 +132,9 @@ def _combine(rows, links, headers):
             notes=" ".join([target.notes, peer.notes]).strip(),
             layer=target.layer or peer.layer,
             group=target.group or peer.group,
+            frame_handle=target.frame_handle or peer.frame_handle,
+            layout=target.layout or peer.layout,
+            title=target.title or peer.title,
             code=target.code or peer.code,
             sizes=target.sizes if target.dimensions else peer.sizes,
             quantity=target.quantity or peer.quantity,

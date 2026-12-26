@@ -111,7 +111,14 @@ def _preview(data, root):
         if row.key in plan.alternatives:
             info["alternatives"] = plan.alternatives[row.key]
         if verbose:
-            info.update(raw=row.raw, notes=row.notes, layer=row.layer)
+            info.update(
+                raw=row.raw,
+                notes=row.notes,
+                layer=row.layer,
+                frame_handle=row.frame_handle,
+                layout=row.layout,
+                title=row.title,
+            )
         rows.append(info)
     return {
         "document_id": plan.source.digest,
@@ -119,6 +126,7 @@ def _preview(data, root):
         "rows": rows,
         "skipped": plan.source.skipped,
         "reference_count": plan.reference_count,
+        "reference_id": plan.source.reference_digest or None,
         "headers": [asdict(h) for h in plan.source.headers.values()],
         "ai_rows": safe_rows(plan.sorted_items()),
     }

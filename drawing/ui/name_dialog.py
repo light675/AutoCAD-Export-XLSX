@@ -140,9 +140,13 @@ class ProviderDialog(QDialog):
     def refresh(self, *_):
         self.selected = self.active[: self.limit.currentData()]
         local_engine = self.local_inference
-        self.files.setVisible(local_engine)
+        if local_engine:
+            self.service.hide()
+            self.files.show()
+        else:
+            self.files.hide()
+            self.service.show()
         self.batch.setVisible(not local_engine)
-        self.service.setVisible(not local_engine)
         self.submit.setText("在本机生成建议" if local_engine else "发送并获取建议")
         self.submit.setEnabled(bool(self.selected) and (not local_engine or self.files.ready))
         current = (local_engine, self.selected)

@@ -22,11 +22,14 @@ from PySide6.QtWidgets import (
 
 from desktop_style import Choice, button, field, frame, label, layout
 from drawing.naming.provider import Config, request_prepared
+from drawing.naming.report import write_review
 from drawing.naming.save import write_names
 from drawing.naming.suggest import plan_names
 
 from .name_dialog import ProviderDialog
+from .name_editor import NameEditor
 from .name_model import FILTERS, NameModel
+from .save_job import SaveJob
 from .tasks import ReaderJob
 
 
@@ -115,6 +118,7 @@ class NamePage(QWidget):
 
         self.table = QTableView()
         self.table.setModel(self.model)
+        self.table.setItemDelegateForColumn(2, NameEditor(self.table))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setAlternatingRowColors(True)
@@ -152,6 +156,9 @@ class NamePage(QWidget):
         bottom = layout(gap=9)
         self.metrics = label("", "note", wrap=True)
         bottom.addWidget(self.metrics, 1)
+        self.report = button("复核清单", self.export_review, "flat", "sheet")
+        self.report.setToolTip("另存全部缺名行、候选、依据和本次勾选状态为独立的 Excel 表。")
+        bottom.addWidget(self.report)
         self.ai = button("AI 辅助", self.ask_ai, "", "rename")
         self.save = button("另存补名副本", self.save_as, "primary", "sheet")
         bottom.addWidget(self.ai)
@@ -248,7 +255,7 @@ class NamePage(QWidget):
             self.subtitle.setText("  ".join(plan.source.skipped[:3]))
         else:
             self.subtitle.setText(
-                "勾选后另存副本。双击建议名称可以修改或补录，分值仅代表证据强弱，模型自评分需人工确认。"
+                "勾选后另存副本。双击名称可选择候选或自行填写。分值表示证据强弱，名称有分歧时需人工选择。"
             )
 
     def filter_list(self, *args):
@@ -266,6 +273,7 @@ class NamePage(QWidget):
         self.table.setVisible(n > 0)
         self.explain.setVisible(n > 0)
         self.empty.setVisible(n == 0)
+        self.report.setEnabled(n > 0)
         self.save.setEnabled(selected > 0)
         self.ai.setEnabled(showing > 0)
         self.confirm.setEnabled(showing > 0)
@@ -344,6 +352,35 @@ class NamePage(QWidget):
         else:
             QMessageBox.information(self, "模型未给出建议", "本次没有返回可用名称，仍保留本地分析结果。")
 
+    def export_review(self):
+        plan = self.model.plan
+        if not plan:
+            return
+        target = self.owner.output / (plan.source.path.stem + "_补名复核.xlsx")
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "另存全部补名复核记录",
+            str(target),
+            "复核清单 (*.xlsx)",
+            options=QFileDialog.DontConfirmOverwrite,
+        )
+        if path:
+            saved = SaveJob(
+                self,
+                write_review,
+                plan,
+                Path(path).with_suffix(".xlsx"),
+                self.model.changes(),
+                dict(self.model.ai),
+                dict(self.model.manual),
+            ).run()
+            if saved:
+                QMessageBox.information(
+                    self,
+                    "复核清单已保存",
+                    f"清单包含全部 {len(self.model.items)} 条记录和采纳状态。原表保持不变。\n{saved}",
+                )
+
     def save_as(self):
         if not self.model.plan:
             return
@@ -356,10 +393,8 @@ class NamePage(QWidget):
         if not path:
             return
         changes = self.model.changes()
-        try:
-            saved = write_names(source, changes, Path(path).with_suffix(ext))
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "未保存副本", str(exc))
+        saved = SaveJob(self, write_names, source, changes, Path(path).with_suffix(ext)).run()
+        if not saved:
             return
         QMessageBox.information(
             self, "补名完成", f"已核对原始字段与公式，保存 {len(changes)} 条已采纳名称。\n{saved}"

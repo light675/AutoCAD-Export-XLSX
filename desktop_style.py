@@ -148,8 +148,8 @@ def scroll_panel():
 class Choice(QComboBox):
     """绘制与系统主题无关的下拉指示，避免在滚动设置页时误改单位。"""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None):
+        super().__init__(parent)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)
 

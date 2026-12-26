@@ -8,6 +8,7 @@ from __future__ import annotations
 from PySide6.QtCore import QAbstractTableModel, Qt, Signal
 from PySide6.QtGui import QColor
 
+from drawing.naming.review import compare
 from drawing.naming.suggest import Plan, context_text
 from drawing.naming.types import Item, Suggestion, checked_name
 
@@ -23,7 +24,17 @@ COLUMNS = (
     "工作表",
     "原文或备注",
 )
-FILTERS = ("待补全部", "强证据", "有建议", "多种可能", "无建议", "AI 建议", "已采纳")
+FILTERS = (
+    "待补全部",
+    "强证据",
+    "有建议",
+    "多种可能",
+    "无建议",
+    "AI 建议",
+    "已采纳",
+    "AI 与本地一致",
+    "未采纳",
+)
 
 
 class NameModel(QAbstractTableModel):
@@ -51,12 +62,11 @@ class NameModel(QAbstractTableModel):
         self.ai.clear()
         self.apply_filter(0, "")
 
+    def compare(self, row):
+        return compare(self.plan, row.key, self.ai.get(row.key), self.manual.get(row.key, ""))
+
     def recommendation(self, row):
-        if row.key in self.manual:
-            return Suggestion(row.key, self.manual[row.key], 1.0, "人工填写", "经人工修改。")
-        if row.key in self.ai:
-            return self.ai[row.key]
-        return self.plan.suggestions.get(row.key)
+        return self.compare(row).choice
 
     def apply_ai(self, suggestions):
         for key, proposal in suggestions.items():
@@ -70,12 +80,13 @@ class NameModel(QAbstractTableModel):
         self.beginResetModel()
         self.visible = []
         for row in self.items:
-            p = self.recommendation(row)
+            evidence = self.compare(row)
+            p = evidence.choice
             if index == 1 and not (p and p.reliable):
                 continue
             if index == 2 and not p:
                 continue
-            if index == 3 and row.key not in self.plan.alternatives:
+            if index == 3 and not evidence.conflict and row.key not in self.plan.alternatives:
                 continue
             if index == 4 and p:
                 continue
@@ -83,9 +94,22 @@ class NameModel(QAbstractTableModel):
                 continue
             if index == 6 and row.key not in self.accepted:
                 continue
+            if index == 7 and not evidence.agreed:
+                continue
+            if index == 8 and row.key in self.accepted:
+                continue
             if self.query:
                 text = " ".join(
-                    [row.sheet, str(row.row), row.code, row.size_text, context_text(row), p.name if p else ""]
+                    [
+                        row.sheet,
+                        str(row.row),
+                        row.code,
+                        row.size_text,
+                        context_text(row),
+                        row.frame_handle,
+                        *evidence.options,
+                        p.name if p else "",
+                    ]
                 )
                 if self.query not in text.casefold():
                     continue
@@ -123,12 +147,14 @@ class NameModel(QAbstractTableModel):
             return p.name if p else ""
         if role == Qt.ToolTipRole and c in (2, 3, 4):
             return self.description(row)
-        status = "有歧义" if row.key in self.plan.alternatives else "证据不足"
+        review = self.compare(row)
+        status = review.state(False)
+        prompt = "双击选择" if review.options else "双击填写"
         return (
             "",
             str(row.row),
-            p.name if p else "双击填写",
-            p.method if p else status,
+            p.name if p else prompt,
+            ("双方一致" if review.agreed and row.key not in self.manual else p.method) if p else status,
             f"{p.confidence:.0%}" if p and p.method != "人工填写" and p.confidence else "—",
             row.code,
             row.size_text,
@@ -181,7 +207,7 @@ class NameModel(QAbstractTableModel):
         self.refresh()
 
     def refresh(self):
-        if self.filter_index == 6:
+        if self.filter_index in (6, 8):
             self.apply_filter(self.filter_index, self.query)
             return
         if self.visible:
@@ -193,12 +219,15 @@ class NameModel(QAbstractTableModel):
 
     def description(self, row):
         p = self.recommendation(row)
-        local = self.plan.suggestions.get(row.key)
+        review = self.compare(row)
         parts = [f"{row.sheet}  ·  第 {row.row} 行    {row.size_text} mm"]
-        if p:
-            parts.append(p.method + "    " + p.reason)
-        if local and p != local:
-            parts.append(f"本地原建议    {local.name}（{local.method}）")
+        if review.conflict:
+            parts.append("名称有分歧，双击建议名称选择或填写。")
+        if p and row.key in self.manual:
+            parts.append(f"人工填写    {p.name}")
+        for tag, value in (("本地", review.local), ("AI", review.model)):
+            if value:
+                parts.append(f"{tag} · {value.method}    {value.name}    {value.reason}")
         if options := self.plan.alternatives.get(row.key):
             parts.append("可能的名称    " + "、".join(options))
         if row.linked:
