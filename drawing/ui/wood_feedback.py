@@ -44,6 +44,8 @@ class FeedbackDialog(QDialog):
         self.model = label("复核来源    " + review.model, "detail", wrap=True)
         outer.addWidget(self.model)
         tip = f"另有 {len(audit.errors)} 处测量异常。请查看核验提示。" if audit.errors else ""
+        if audit.views and audit.views.changes:
+            tip += f"另有 {len(audit.views.changes)} 处图面差异，请单独查看「图面核对」。"
         outer.addWidget(
             label(
                 tip + "来源名称和理由由提交方填写。请对照实测依据确认，程序会保留每一项差异。",

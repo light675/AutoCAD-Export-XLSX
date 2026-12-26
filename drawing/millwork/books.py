@@ -57,7 +57,7 @@ def _table(book, name, title, subtitle, headers, widths, rows, *, flags=()):
                 color=color,
                 bold=col in flags,
                 wrap=not numeric,
-                indent=0 if center or numeric else 1,
+                indent=0 if center or (numeric and w < 15) else 1,
                 align="right" if numeric else "center" if center else "left",
                 bottom=S.RULE,
                 fmt=S.numeric_format(val),
@@ -272,6 +272,39 @@ class Report:
             flags=(2, 3, 6),
         )
 
+    def views(self, book):
+        detail = self.audit.views
+        if not detail:
+            return
+
+        def point(pt):
+            return " / ".join(fmt(v) for v in pt)
+
+        rows = [
+            (
+                "差异" if r.reason else "一致",
+                r.handle,
+                r.layer,
+                r.reason or "标注实测一致",
+                r.left,
+                r.right,
+                point(r.dxf_point),
+                point(r.dwg_point),
+            )
+            for r in detail.changes + detail.same_dimensions
+        ]
+        _table(
+            book,
+            "图面核对",
+            f"视图与标注    /    {len(detail.changes)} 处变化",
+            f"DXF {detail.left_count} 个视图对象，DWG {detail.right_count} 个。按句柄比对视图图层，列出全部异常和尺寸标注。\n"
+            "代表点为标注起点、矩形首点或文字锚点。数值列只填标注的几何测量值，单位 mm。",
+            ("状态", "句柄", "图层", "检查结果", "DXF 值", "DWG 值", "DXF 代表点 X / Y", "DWG 代表点 X / Y"),
+            (12, 13, 17, 34, 15, 15, 28, 28),
+            rows,
+            flags=(1,),
+        )
+
     def summary(self, book):
         a = self.audit
         counts = a.summary()
@@ -311,7 +344,7 @@ class Report:
         labels = [
             ("DXF 公式", counts["DXF件数"], "件"),
             ("DWG 实测", counts["DWG件数"], "件"),
-            ("不一致", counts["差异"], "条"),
+            ("板件差异", counts["差异"], "条"),
         ]
         cover.row_dimensions[4].height = 10
         for i, (key, value, unit) in enumerate(labels):
@@ -329,6 +362,7 @@ class Report:
             8,
             "核验结论",
             f"一致 {counts['一致']} 条，差异 {len(a.differences)} 条，无法核验 {len(a.errors)} 处。"
+            + (f"图面差异 {len(a.views.changes)} 处。" if a.views else "")
             + ("两路数据一致。" if a.matches else "请先核查图纸与实测异常。"),
             not a.matches,
         )
@@ -351,9 +385,18 @@ class Report:
             wide(10, "AI 复核", "尚未收到 AI 意见。可通过 MCP 或成品页重新测量后提交逐项复核。", True)
         wide(
             11,
-            "复核范围",
-            f"已测量 AX-CUT 轮廓和 AX-ID 标记，核对柜体实体 {counts['DXF柜体实体'] or 0} / {counts['DWG柜体实体'] or 0} 件。请另核五金、承载、复尺与加工余量。",
+            "查看图面核对" if a.views else "复核范围",
+            f"柜体实体 {counts['DXF柜体实体'] or 0} / {counts['DWG柜体实体'] or 0} 件。"
+            + (
+                f"视图对象 {a.views.left_count} / {a.views.right_count} 个，尺寸标注 {a.views.dim_count} 个。"
+                if a.views
+                else "未核图面。"
+            )
+            + "请另核五金、承载、复尺与加工余量。",
+            bool(a.views and a.views.changes),
         )
+        if a.views:
+            S.link(cover["A11"], "图面核对", "A1")
         wide(12, "DXF 指纹", a.dxf_id)
         wide(13, "DWG 指纹", a.dwg_id)
         if self.plan:
@@ -364,6 +407,9 @@ class Report:
             topics.append(f"无法核验 {len(a.errors)} 处")
         if a.differences:
             topics.append("差异 " + "、".join(i.code for i in a.differences[:3]))
+        if a.views and a.views.changes:
+            first = a.views.changes[0]
+            topics.append(f"{first.layer} {first.handle}  {first.reason}")
         if issues:
             first = next((i for i in issues if i.field.startswith("G")), issues[0])
             topics.append(f"工艺与复尺提示 {len(issues)} 条。{first.message[:95]}")
@@ -430,6 +476,7 @@ class Report:
             flags=(2, 7),
         )
         self.alerts(book, self.audit.errors)
+        self.views(book)
         if self.plan:
             rows = [
                 (

@@ -512,7 +512,10 @@ class WoodPage(QWidget):
         self.product = result
         self.report.setText(f"{result.phase}    /    {result.count} 件板件")
         q = result.verification
-        self.final_info.setText(f"一致 {q['一致']} 条    差异 {q['差异']} 条    无法核验 {q['无法核验']} 处")
+        self.final_info.setText(
+            f"板件一致 {q['一致']} 条    差异 {q['差异']} 条    无法核验 {q['无法核验']} 处    "
+            + (f"图面差异 {q['图面差异']} 处" if q.get("图面差异") is not None else "图面请复测")
+        )
         try:
             self.final_view.set_pdf((result.folder / "全屋校对图.pdf").read_bytes())
         except Exception:
@@ -536,7 +539,7 @@ class WoodPage(QWidget):
                 QMessageBox.information(
                     self,
                     "复核完成",
-                    f"一致 {q['一致']} 条，差异 {q['差异']} 条，无法核验 {q['无法核验']} 处。\n{result.folder}",
+                    f"板件一致 {q['一致']} 条，差异 {q['差异']} 条，无法核验 {q['无法核验']} 处。图面差异 {q['图面差异']} 处。\n{result.folder}",
                 )
 
     def resizeEvent(self, event):

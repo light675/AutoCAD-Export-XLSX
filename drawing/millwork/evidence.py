@@ -16,10 +16,11 @@ from .inspection import TOLERANCE, Audit, Measure
 def audit_id(audit: Audit):
     if not audit.dxf_id or not audit.dwg_id:
         raise ValueError("缺少两份图纸的文件指纹。")
+    # 审核意见绑定两份文件的指纹和逐件实测数据。单独的图面检查不改变板号意见的适用版本。
+    data = asdict(audit)
+    data.pop("views", None)
     return hashlib.sha256(
-        json.dumps(
-            asdict(audit), ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
-        ).encode()
+        json.dumps(data, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
 
 

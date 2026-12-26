@@ -16,6 +16,7 @@ from drawing.dwg import _fingerprint
 from dxf_reader import read_dxf_safely
 
 from . import native
+from .projection import ViewAudit, compare_views, read_views
 from .solids import Model, check_solid_pair, expect_owner, read_solids
 
 MAX_CUTS = 2400
@@ -64,6 +65,10 @@ class Reading:
 
 
 def read_formulas(path: Path) -> Reading:
+    return _load_dxf(path)[0]
+
+
+def _load_dxf(path: Path):
     if path.suffix.lower() != ".dxf":
         raise ValueError("请提供与成品对应的 DXF 文件。")
     doc, mode = read_dxf_safely(path)
@@ -111,7 +116,7 @@ def read_formulas(path: Path) -> Reading:
             raise ValueError("公式层记录过多，请分批核验。")
     if not reading.parts:
         reading.errors.append("未读到 AX-PART 下料公式。")
-    return reading
+    return reading, doc
 
 
 @dataclass
@@ -219,6 +224,7 @@ class Audit:
     items: list[Difference]
     dxf_id: str = ""
     dwg_id: str = ""
+    views: ViewAudit | None = None
 
     @property
     def errors(self):
@@ -230,7 +236,12 @@ class Audit:
 
     @property
     def matches(self):
-        return bool(self.items) and not self.errors and not self.differences
+        return (
+            bool(self.items)
+            and not self.errors
+            and not self.differences
+            and not (self.views and self.views.changes)
+        )
 
     def summary(self):
         return {
@@ -240,6 +251,10 @@ class Audit:
             "DXF件数": sum(p.quantity for p in self.formulas.parts),
             "DWG件数": sum(p.quantity for p in self.measurements.parts),
             "两路一致": self.matches,
+            "图面差异": len(self.views.changes) if self.views else None,
+            "DXF视图对象": self.views.left_count if self.views else None,
+            "DWG视图对象": self.views.right_count if self.views else None,
+            "尺寸标注": self.views.dim_count if self.views else None,
             "DXF柜体实体": len(self.formulas.model.solids) if self.formulas.model is not None else None,
             "DWG柜体实体": len(self.measurements.model.solids)
             if self.measurements.model is not None
@@ -289,7 +304,9 @@ def observations(dwg: Path):
 
 def inspect_pair(dxf: Path, dwg: Path) -> Audit:
     dxf_id, dwg_id = (_fingerprint(p).hex() for p in (dxf, dwg))
-    first = read_formulas(dxf)
+    first, doc = _load_dxf(dxf)
+    left_views = read_views(doc)
+    del doc
     scan = observations(dwg)
     if isinstance(scan, native.Capture):
         second = read_shapes(scan.contours)
@@ -301,5 +318,9 @@ def inspect_pair(dxf: Path, dwg: Path) -> Audit:
     if (dxf_id, dwg_id) != tuple(_fingerprint(p).hex() for p in (dxf, dwg)):
         raise ValueError("交付图在核验期间发生变化。请重新读取。")
     result = compare(first, second)
+    if isinstance(scan, native.Capture) and scan.views is not None:
+        result.views = compare_views(left_views, scan.views, TOLERANCE)
+    else:
+        second.errors.append("缺少 DWG 视图副本，图面未核验。")
     result.dxf_id, result.dwg_id = dxf_id, dwg_id
     return result

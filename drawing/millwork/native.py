@@ -16,6 +16,7 @@ from drawing.files import publish_copy
 from drawing.process import run_hidden
 from dxf_reader import read_dxf_safely
 
+from .projection import Element, read_views
 from .solids import Model, read_solids
 
 _SAVE = "_.SAVEAS\n_2018\nwhole.dwg"
@@ -94,6 +95,7 @@ def create_dwg(source: Path, destination: Path) -> Path:
 class Capture:
     contours: str
     model: Model
+    views: dict[str, Element] | None = None
 
 
 def observations(source: Path, *, assembly=False) -> str | Capture:
@@ -117,4 +119,4 @@ def observations(source: Path, *, assembly=False) -> str | Capture:
         model = read_solids(doc)
         if mode.endswith("recover"):
             model.errors.append("DWG 三维副本需要恢复，可能缺少实体。")
-        return Capture(lines, model)
+        return Capture(lines, model, read_views(doc))

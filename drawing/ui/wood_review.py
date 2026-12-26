@@ -168,7 +168,9 @@ class ReviewActions:
         w.report.setText(
             f"程序差异 {q['差异']} 条   /   AI 待核 {q['AI待核']} 条   /   结论冲突 {q['结论冲突']} 条"
         )
-        w.final_info.setText(f"AI 意见 {q['AI意见']} 条    无法核验 {q['无法核验']} 处")
+        w.final_info.setText(
+            f"AI 意见 {q['AI意见']} 条    无法核验 {q['无法核验']} 处    图面差异 {q['图面差异']} 处"
+        )
         QMessageBox.information(
             w,
             "复核表已另存",
