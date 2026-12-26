@@ -145,6 +145,41 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                     ).is_error
                 )
 
+    async def test_raw_details_are_a_separate_permission(self):
+        import ezdxf
+
+        path = self.root / "定位.dxf"
+        doc = ezdxf.new()
+        doc.layers.new("样板图层")
+        doc.modelspace().add_text("试验柜", dxfattribs={"layer": "样板图层", "insert": (100, 80)})
+        doc.saveas(path)
+        for allowed in (False, True):
+            async with self.client(share_details=allowed) as c:
+                tools = (await c.list_tools()).tools
+                self.assertEqual("query_entities" in {t.name for t in tools}, allowed)
+                info = await self.call(c, "inspect_cad", filename=path.name)
+                self.assertEqual("样板图层" in str(info), allowed)
+                self.assertNotIn("试验柜", str(info))
+                if not allowed:
+                    continue
+                kwargs = dict(
+                    filename=path.name,
+                    source_sha256=info["source_sha256"],
+                    contains="试验",
+                    kinds=["TEXT"],
+                    box=[90, 70, 110, 90],
+                )
+                row = (await self.call(c, "query_entities", **kwargs))["rows"][0]
+                self.assertEqual(row["xyz"], [100, 80, 0])
+                self.assertEqual(row["text"], "试验柜")
+                for bad in (
+                    dict(filename="../定位.dxf"),
+                    dict(limit=51),
+                    dict(expand_blocks="yes"),
+                    dict(filename="a.dwg"),
+                ):
+                    self.assertTrue((await c.call_tool("query_entities", {**kwargs, **bad})).is_error)
+
     async def test_copy_requires_user_and_current_file(self):
         examples._names(self.root)
         src = self.root / examples.TARGET

@@ -8,6 +8,7 @@ from drawing.cabinet.checks import Options, check_assembly
 from drawing.cabinet.exchange import from_payload, read_model, to_payload
 from drawing.cabinet.layout import Design, build
 from drawing.cabinet.report import export_workbook as export_cabinet
+from drawing.cad_query import CadReader
 from drawing.correction.plan import create as plan_corrections
 from drawing.correction.write import store_copy as save_corrected_copy
 from drawing.millwork.fields import field_guide
@@ -34,6 +35,7 @@ __all__ = [
     "Result",
     "VERSION",
     "analyze",
+    "CadReader",
     "export_document",
     "compare_documents",
     "export_comparison",

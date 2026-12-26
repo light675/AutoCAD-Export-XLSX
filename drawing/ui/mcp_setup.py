@@ -43,7 +43,7 @@ class Connection(QDialog):
         box.addLayout(line)
         self.write = QCheckBox("允许新建成果文件夹和副本，用于需求书、试画、正式出图及导出")
         self.dwg = QCheckBox("允许调用本机 DWG 读取器和 AutoCAD 独立进程")
-        self.details = QCheckBox("允许返回板名、图层、问题依据和需求正文，可能含客户信息")
+        self.details = QCheckBox("允许查图元、坐标、图中文字、板名和需求正文，可能含客户信息")
         for control in (self.write, self.dwg, self.details):
             control.toggled.connect(self.refresh)
             box.addWidget(control)
