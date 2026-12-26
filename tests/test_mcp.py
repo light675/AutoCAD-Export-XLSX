@@ -1,0 +1,207 @@
+# SPDX-FileCopyrightText: 2026 light675
+# SPDX-License-Identifier: Apache-2.0
+
+"""用真实 SDK 进行会话测试，原生 DWG 引擎与模型均不参与这些用例。"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import mcp
+
+from drawing import examples
+from drawing.api import brief_template, make_sample, plan_house
+from drawing.mcp.server import create_server
+from drawing.mcp.workspace import FOLDER, Workspace, configuration
+from drawing.millwork import workflow
+from drawing.millwork.fields import example
+from drawing.millwork.form import load_form, save_json
+
+
+class Project(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.space = Workspace(self.root)
+
+    def test_scope(self):
+        for name in ("a.csv", "b.dwg", ".env", "draft.json", "a.exe", "~$临时.xlsx"):
+            (self.root / name).write_bytes(b"1")
+        (self.root / "empty.csv").touch()
+        (self.root / "d").mkdir()
+        (self.root / "d" / "inner.dxf").write_bytes(b"42")
+        self.assertEqual(self.space.files()["total"], 2)
+        self.assertEqual(Workspace(self.root, allow_dwg=True).files()["total"], 3)
+        self.assertEqual(self.space.source("a.csv"), (self.root / "a.csv").resolve())
+        for invalid in (
+            "b.dwg",
+            ".env",
+            "empty.csv",
+            "a.exe",
+            "d/inner.dxf",
+            "d\\inner.dxf",
+            "../a.csv",
+            "a.csv:copy.csv",
+            str(self.root / "a.csv"),
+            "~$临时.xlsx",
+            "NUL.dxf",
+            "a.csv.",
+        ):
+            with self.subTest(name=invalid), self.assertRaises(ValueError):
+                self.space.source(invalid)
+        with self.assertRaises(ValueError):
+            self.space.outputs(create=True)
+        self.assertFalse((self.root / FOLDER).exists())
+        with self.assertRaises(ValueError):
+            self.space.sample("全屋出图_20260101_000000_abcdef01")
+        with self.assertRaises(ValueError):
+            self.space.files(limit=0)
+        with self.assertRaises(ValueError):
+            Workspace(Path(self.root.anchor))
+
+    def test_hardlinks_are_not_opened(self):
+        first = self.root / "a.csv"
+        first.write_bytes(b"1")
+        try:
+            (self.root / "b.csv").hardlink_to(first)
+        except OSError:
+            self.skipTest("测试目录所在文件系统不支持硬链接")
+        self.assertEqual(self.space.files()["total"], 0)
+
+    def test_frozen_client_config(self):
+        app = self.root / "我的应用" / "图纸出表.exe"
+        with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(app)):
+            info = configuration(self.root, write=True, dwg=True)["mcpServers"]["cad-export"]
+        self.assertEqual(info["command"], str(app.with_name("图纸出表MCP.exe")))
+        self.assertEqual(
+            info["args"], ["--mcp", "--workspace", str(self.root), "--allow-output", "--allow-dwg"]
+        )
+        self.assertNotIn("env", info)
+        self.assertFalse(plan_house(brief_template()).brief.ready)
+        self.assertIs(make_sample, workflow.make_sample)
+
+
+class Protocol(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def client(self, **permissions):
+        return mcp.Client(create_server(Workspace(self.root, **permissions)), read_timeout_seconds=40)
+
+    async def call(self, session, name, **kwargs):
+        result = await session.call_tool(name, kwargs)
+        self.assertFalse(result.is_error, str(result.content)[:400])
+        return result.structured_content
+
+    async def test_default_read_only(self):
+        async with self.client() as c:
+            tools = (await c.list_tools()).tools
+            self.assertIn("cad_status", {t.name for t in tools})
+            self.assertTrue(all(t.annotations.read_only_hint for t in tools))
+            self.assertFalse((await self.call(c, "cad_status"))["write"])
+            self.assertTrue((await c.call_tool("parse_document", {"filename": "../no.dxf"})).is_error)
+            self.assertTrue((await c.get_prompt("millwork_interview", {"request": "想做门套"})).messages)
+            self.assertTrue((await c.read_resource("woodwork://requirements/fields")).contents)
+            self.assertFalse((await self.call(c, "check_brief", brief={}))["ready_for_sample"])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    async def test_file_privacy_and_pages(self):
+        data = example()
+        data["project"]["title"] = "保密标题"
+        save_json(data, self.root / "test.json")
+        (self.root / "cut.csv").write_text(
+            "编号,名称,长,宽,厚,数量\nB01,隐私侧板,780,300,18,1\nB02,层板,740,290,18,2\n",
+            encoding="utf-8-sig",
+        )
+        for verbose in (False, True):
+            async with self.client(share_details=verbose) as c:
+                d = await self.call(c, "check_brief", source="test.json")
+                self.assertEqual("保密标题" in str(d), verbose)
+                self.assertIn("C01", [u["id"] for u in d["components"]])
+                page = await self.call(c, "parse_document", filename="cut.csv", limit=1)
+                self.assertEqual("隐私侧板" in str(page), verbose)
+                self.assertEqual(len(page["rows"]), 1)
+                self.assertTrue(page["more"])
+                self.assertEqual(
+                    (await self.call(c, "parse_document", filename="cut.csv", offset=1))["document_id"],
+                    page["document_id"],
+                )
+                self.assertTrue(
+                    (await c.call_tool("parse_document", {"filename": "cut.csv", "limit": 81})).is_error
+                )
+                self.assertTrue(
+                    (
+                        await c.call_tool(
+                            "parse_document", {"filename": "cut.csv", "project": {"logo": "remote.png"}}
+                        )
+                    ).is_error
+                )
+
+    async def test_copy_requires_user_and_current_file(self):
+        examples._names(self.root)
+        src = self.root / examples.TARGET
+        original = src.read_bytes()
+        async with self.client(allow_output=True, share_details=True) as c:
+            preview = await self.call(c, "preview_names", filename=src.name, reference=examples.REFERENCE)
+            row = next(i for i in preview["rows"] if i["code"] == "G01")
+            args = dict(filename=src.name, document_id=preview["document_id"], changes={row["id"]: "左侧板"})
+            for flag in (False, 1, "yes", "true"):
+                self.assertTrue((await c.call_tool("apply_names", {**args, "confirmed": flag})).is_error)
+            self.assertFalse((self.root / FOLDER).exists())
+            output = await self.call(c, "apply_names", confirmed=True, **args)
+            self.assertTrue((self.root / FOLDER / output["folder"] / output["file"]).is_file())
+            self.assertEqual(src.read_bytes(), original)
+            src.write_bytes(original + b" ")
+            self.assertTrue((await c.call_tool("apply_names", {**args, "confirmed": True})).is_error)
+            self.assertEqual(len(list((self.root / FOLDER).iterdir())), 1)
+
+    async def test_sample_and_edited_source(self):
+        payload = example()
+        async with self.client(allow_output=True, allow_dwg=True) as c:
+            names = {t.name for t in (await c.list_tools()).tools}
+            self.assertTrue({"measure_dwg", "submit_dwg_review", "approve_and_draw"} <= names)
+            draft = await self.call(c, "write_brief", brief=payload)
+            folder = self.root / FOLDER / draft["folder"]
+            self.assertEqual(
+                load_form(folder / "需求书.docx")["project"]["title"], payload["project"]["title"]
+            )
+            with (
+                patch.object(workflow.secrets, "randbelow", return_value=7306051),
+                patch.object(
+                    workflow, "proof", side_effect=lambda plan, path, code: path.write_bytes(b"sample")
+                ),
+            ):
+                trial = await self.call(c, "draw_sample", source=draft["folder"], owner="C01")
+            self.assertEqual(trial["count"], 16)
+            self.assertNotIn("07306051", str(trial))
+            args = dict(
+                sample=trial["folder"],
+                brief_id=trial["brief_id"],
+                confirmed=True,
+                reviewer="示例",
+                user_code="07306051",
+            )
+            with patch.object(workflow.native, "ready", return_value=False) as ready:
+                for key, value in (
+                    ("confirmed", False),
+                    ("confirmed", "true"),
+                    ("user_code", ""),
+                    ("brief_id", "stale"),
+                ):
+                    self.assertTrue((await c.call_tool("approve_and_draw", {**args, key: value})).is_error)
+                ready.assert_not_called()
+                payload["project"]["title"] = "修改后的标题"
+                (folder / workflow.BRIEF).write_text(json.dumps(payload), encoding="utf8")
+                changed = await c.call_tool("approve_and_draw", args)
+                self.assertTrue(changed.is_error)
+                self.assertIn("原始需求书", str(changed.content))
+                ready.assert_not_called()
+        self.assertEqual(len(list((self.root / FOLDER).iterdir())), 2)

@@ -5,15 +5,18 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QThread
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import QDialog, QMessageBox, QProgressBar
 
 from desktop_style import label, layout
 
 
 class _Writer(QThread):
-    def __init__(self, parent, func, args):
+    progress = Signal(str)
+
+    def __init__(self, parent, func, args, steps):
         super().__init__(parent)
+        self.steps = steps
         self.func = func
         self.args = args
         self.result = None
@@ -21,7 +24,8 @@ class _Writer(QThread):
 
     def run(self):
         try:
-            self.result = self.func(*self.args)
+            kwargs = {"progress": self.progress.emit} if self.steps else {}
+            self.result = self.func(*self.args, **kwargs)
         except (OSError, ValueError) as exc:
             self.error = str(exc)[:550]
         except Exception as exc:
@@ -29,17 +33,19 @@ class _Writer(QThread):
 
 
 class SaveJob(QDialog):
-    def __init__(self, owner, func, *args):
+    def __init__(self, owner, func, *args, caption="正在保存并核对副本…", steps=False):
         super().__init__(owner)
         self.setWindowTitle("图纸出表")
         self.setWindowFlag(Qt.WindowCloseButtonHint, False)
         self.setMinimumWidth(350)
         box = layout(self, vertical=True, margin=18)
-        box.addWidget(label("正在保存并核对副本…", "lead"))
+        hint = label(caption, "lead", wrap=True)
+        box.addWidget(hint)
         busy = QProgressBar()
         busy.setRange(0, 0)
         box.addWidget(busy)
-        self.job = _Writer(self, func, args)
+        self.job = _Writer(self, func, args, steps)
+        self.job.progress.connect(hint.setText)
         self.job.finished.connect(self.accept)
 
     def reject(self):

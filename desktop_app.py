@@ -14,6 +14,12 @@ from pathlib import Path
 if __name__ == "__main__":
     # 必须在载入 Qt 前分流 PyInstaller 的子进程，否则会递归启动桌面窗口。
     multiprocessing.freeze_support()
+    if sys.argv[1:2] == ["--mcp"] or (
+        getattr(sys, "frozen", False) and Path(sys.executable).stem.endswith("MCP")
+    ):
+        from drawing.mcp.server import main as stdio_main
+
+        sys.exit(stdio_main(sys.argv[2:] if sys.argv[1:2] == ["--mcp"] else sys.argv[1:]))
 
 from PySide6.QtCore import QLibraryInfo, QStandardPaths, Qt, QTimer, QTranslator
 from PySide6.QtGui import QFontMetrics
@@ -143,6 +149,8 @@ class Window(QMainWindow):
                 ("智能补名", "rename"),
                 ("客户报价", "sheet"),
                 ("版本对照", "compare"),
+                ("全屋出图", "house"),
+                ("DXF 校订", "rename"),
             ]
         ):
             item = button(
@@ -202,7 +210,9 @@ class Window(QMainWindow):
         self.naming = None
         self.offers = None
         self.comparison = None
-        for page in [work, self.results, self.settings.page, QWidget(), QWidget(), QWidget(), QWidget()]:
+        self.wood = None
+        self.correction = None
+        for page in [work, self.results, self.settings.page, *(QWidget() for _ in range(len(self.nav) - 3))]:
             self.pages.addWidget(page)
 
         foot = frame("footer")
@@ -278,7 +288,19 @@ class Window(QMainWindow):
 
             self.comparison = ComparePage(self)
             self.replace_page(6, self.comparison)
+        if index == 7 and self.wood is None:
+            from drawing.ui.wood_page import WoodPage
+
+            self.wood = WoodPage(self)
+            self.replace_page(7, self.wood)
+        if index == 8 and self.correction is None:
+            from drawing.ui.correction_page import CorrectionPage
+
+            self.correction = CorrectionPage(self)
+            self.replace_page(8, self.correction)
         self.pages.setCurrentIndex(index)
+        if index == 7:
+            QTimer.singleShot(0, self.wood.update_path)
         self.nav[index].setChecked(True)
         if index == 0:
             self.active_settings.setText(self.settings.summary())
@@ -349,12 +371,18 @@ class Window(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "directory"):
-            compact = self.height() < 619
+            compact = self.height() < 665
             self.nav_layout.setContentsMargins(*((10, 11, 10, 8) if compact else (15, 25, 15, 20)))
             self.nav_layout.setSpacing(3 if compact else 6)
             for control in (*self.nav, self.help_button):
                 control.setStyleSheet(
-                    "min-height:29px" if self.height() < 480 else "min-height:34px" if compact else ""
+                    "min-height:25px"
+                    if self.height() < 475
+                    else "min-height:31px"
+                    if self.height() < 530
+                    else "min-height:36px"
+                    if compact
+                    else ""
                 )
             self.sidebar.setFixedWidth(166 if self.width() < 1050 else 194)
             self.active_settings.setVisible(self.width() >= 950)
@@ -391,7 +419,7 @@ class Window(QMainWindow):
     def dragEnterEvent(self, event):
         if not self.jobs.active and event.mimeData().hasUrls():
             event.acceptProposedAction()
-            if self.pages.currentIndex() in (3, 4, 5, 6):
+            if self.pages.currentIndex() in (3, 4, 5, 6, 7, 8):
                 return
             self.show_page(0)
             self.zone_over(True)
@@ -415,6 +443,13 @@ class Window(QMainWindow):
                 and paths[0].lower().endswith(".json")
             ):
                 self.resume_review(paths[0])
+            elif paths and self.pages.currentIndex() == 8:
+                self.correction.dropEvent(event)
+            elif paths and (
+                self.pages.currentIndex() == 7 or len(paths) == 1 and Path(paths[0]).suffix.lower() == ".docx"
+            ):
+                self.show_page(7)
+                self.wood.drop_files(paths)
             elif paths and self.pages.currentIndex() == 6:
                 self.comparison.drop_files(paths)
             elif paths and self.pages.currentIndex() == 5:
@@ -534,6 +569,14 @@ class Window(QMainWindow):
         if self.jobs.active:
             event.ignore()
             return
+        if self.wood and not self.wood.confirm_replace():
+            event.ignore()
+            return
+        if self.correction:
+            if self.correction.job or not self.correction.can_reset():
+                event.ignore()
+                return
+            self.correction.remote.stop()
         if self.naming:
             self.naming.stop()
         if self.cabinet:

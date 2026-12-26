@@ -113,13 +113,14 @@ def _seal(payload, code):
     return hmac.new(code.encode("ascii"), text.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _record_sample(plan, folder, code, owner):
+def _record_sample(plan, folder, code, owner, origin=""):
     hashes = {p.name: _stamp(p) for p in folder.iterdir()}
     if hashes.keys() - SAMPLE_NAMES:
         raise ValueError("出现意外试画文件，请重新试画。")
     payload = {
         "version": VERSION,
         "generator": GENERATOR,
+        "origin": origin,
         "brief_id": plan.brief.digest,
         "owner": owner,
         "files": hashes,
@@ -137,7 +138,7 @@ def _reviewer(name):
     return name.strip()
 
 
-def _validated(plan, folder, code, reviewer, confirmed):
+def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None):
     if confirmed is not True:
         raise ValueError("请先由使用者核对并明确认可试画。")
     name = _reviewer(reviewer)
@@ -166,6 +167,16 @@ def _validated(plan, folder, code, reviewer, confirmed):
         or not hmac.compare_digest(_seal(payload, code), check)
     ):
         raise ValueError("确认码不匹配或试画记录被改动。请检查对应的试画校样。")
+    origin = payload.get("origin", "")
+    if origin:
+        if not resolve_origin:
+            raise ValueError("此试画关联原始需求书。请在生成它的工作区内继续或重新试画。")
+        try:
+            current = plan_house(load_form(resolve_origin(origin)))
+        except (ValueError, OSError) as exc:
+            raise ValueError("无法核对原始需求书。请恢复文件或重新试画。") from exc
+        if not current.brief.ready or current.brief.digest != plan.brief.digest:
+            raise ValueError("原始需求书在试画后发生变化，请按最新内容重新试画。")
     files = payload.get("files")
     if (
         not isinstance(files, dict)
@@ -220,7 +231,7 @@ def _make(plan: Plan, root: Path, progress, *, partial, with_dwg, reviewer=""):
     return audit
 
 
-def make_sample(payload, output, owner, *, with_dwg=None, progress=lambda _: None) -> Job:
+def make_sample(payload, output, owner, *, with_dwg=None, origin="", progress=lambda _: None) -> Job:
     progress("核对需求、墙面定位与三维干涉")
     plan = plan_house(payload)
     plan.brief.require()
@@ -235,15 +246,25 @@ def make_sample(payload, output, owner, *, with_dwg=None, progress=lambda _: Non
         progress("生成校样，等待使用者核对")
         code = f"{secrets.randbelow(100000000):08d}"
         proof(selection, folder / SAMPLE_PDF, code=code[:4] + " " + code[4:])
-        _record_sample(plan, folder, code, owner)
+        _record_sample(plan, folder, code, owner, origin)
     return _job(dest, "待确认", selection, owner, audit)
 
 
-def deliver(payload, output, sample_dir, *, code, reviewer, confirmed=False, progress=lambda _: None) -> Job:
+def deliver(
+    payload,
+    output,
+    sample_dir,
+    *,
+    code,
+    reviewer,
+    confirmed=False,
+    resolve_origin=None,
+    progress=lambda _: None,
+) -> Job:
     progress("验证试画、确认信息与本次需求")
     plan = plan_house(payload)
     plan.brief.require()
-    approval = _validated(plan, sample_dir, code, reviewer, confirmed)
+    approval = _validated(plan, sample_dir, code, reviewer, confirmed, resolve_origin)
     if not native.ready():
         raise ValueError("整套 DWG 出图和独立测量需要本机已授权的 AutoCAD Core Console。试画文件仍保留。")
     with stage(output, "全屋出图") as (folder, dest):
@@ -260,7 +281,7 @@ def deliver(payload, output, sample_dir, *, code, reviewer, confirmed=False, pro
                 base = folder / "三维柜体" / ("柜体_" + u.key)
                 write_model(u.structure.assembly, base.with_suffix(".json"))
                 export_workbook(u.structure, base.with_suffix(".xlsx"))
-        if approval != _validated(plan, sample_dir, code, reviewer, confirmed):
+        if approval != _validated(plan, sample_dir, code, reviewer, confirmed, resolve_origin):
             raise ValueError("试画文件在生成期间发生变化，请重新核对。")
         phase = "双路一致，待 AI 复核" if audit.matches else "双路异常，需人工核对"
         _dump(

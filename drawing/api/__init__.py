@@ -8,6 +8,12 @@ from drawing.cabinet.checks import Options, check_assembly
 from drawing.cabinet.exchange import from_payload, read_model, to_payload
 from drawing.cabinet.layout import Design, build
 from drawing.cabinet.report import export_workbook as export_cabinet
+from drawing.correction.plan import create as plan_corrections
+from drawing.correction.write import store_copy as save_corrected_copy
+from drawing.millwork.fields import field_guide
+from drawing.millwork.fields import template as brief_template
+from drawing.millwork.form import load_form, save_form
+from drawing.millwork.plan import plan_house
 from drawing.naming.offline import LocalModel
 from drawing.naming.offline import infer as local_suggestions
 from drawing.naming.provider import Config as ModelConfig
@@ -50,4 +56,23 @@ __all__ = [
     "write_names",
     "write_review",
     "plan_names",
+    "plan_corrections",
+    "save_corrected_copy",
+    "brief_template",
+    "field_guide",
+    "load_form",
+    "save_form",
+    "plan_house",
+    "make_sample",
+    "deliver",
+    "review_pair",
 ]
+
+
+def __getattr__(name):
+    # 只在调用出图时加载 PDF 引擎，基础 DXF 解析不依赖桌面环境与 MCP。
+    if name in {"make_sample", "deliver", "review_pair"}:
+        from drawing.millwork import workflow
+
+        return getattr(workflow, name)
+    raise AttributeError(name)
