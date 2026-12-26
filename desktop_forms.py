@@ -40,9 +40,11 @@ from drawing.scans.types import ScanSettings
 
 def pick_files(owner):
     return QFileDialog.getOpenFileNames(
-        owner, "添加图纸、扫描件或下料表", "",
-        "全部支持的文件 (*.dxf *.csv *.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;"
-        "DXF 图纸 (*.dxf);;扫描件 (*.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;下料表 (*.csv)"
+        owner,
+        "添加图纸、扫描件或下料表",
+        "",
+        "全部支持的文件 (*.dxf *.csv *.xlsx *.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;"
+        "DXF 图纸 (*.dxf);;扫描件 (*.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;下料表 (*.csv *.xlsx)",
     )[0]
 
 
@@ -73,7 +75,7 @@ class Sources(QFrame):
         text = layout(vertical=True, gap=6)
         text.addStretch()
         text.addWidget(label("拖入图纸、扫描件或下料表", "lead"))
-        text.addWidget(label("DXF、PDF、图片、CSV，可批量导出", "note", wrap=True))
+        text.addWidget(label("DXF、PDF、图片、CSV、XLSX，可批量导出", "note", wrap=True))
         text.addStretch()
         drop.addLayout(text, 1)
         drop.addWidget(button("选择文件", self.browse, "primary", "plus"))
@@ -112,7 +114,8 @@ class Sources(QFrame):
             QMessageBox.information(
                 self,
                 "部分文件未添加",
-                "\n".join(warnings[:5]) + (f"\n另有 {len(warnings) - 5} 条提示。" if len(warnings) > 5 else ""),
+                "\n".join(warnings[:5])
+                + (f"\n另有 {len(warnings) - 5} 条提示。" if len(warnings) > 5 else ""),
             )
 
     def reset(self):
@@ -245,7 +248,9 @@ class Details(QWidget):
     def set_logo(self, path):
         self.logo_path = path
         name = Path(path).name if path else ""
-        self.logo_name.setText((name[:16] + "…" + name[-6:] if len(name) > 24 else name) or "PNG 或 JPG，可选")
+        self.logo_name.setText(
+            (name[:16] + "…" + name[-6:] if len(name) > 24 else name) or "PNG 或 JPG，可选"
+        )
         self.logo_name.setToolTip(path)
         self.clear_logo.setVisible(bool(path))
         self.logo.setText("更换标志" if path else "添加标志")
@@ -297,6 +302,8 @@ class Settings:
         row.addLayout(labeled("报价表标题", self.title), 1)
         row.addWidget(self.csv, 0, Qt.AlignBottom)
         output.addLayout(row)
+        self.worksheet = field("自动识别，存在多张明细时请填写准确的工作表名", 31)
+        output.addLayout(labeled("Excel 下料工作表 · 可选", self.worksheet))
         self.prices = {}
         rates = layout(gap=12)
         for unit in PRICE_UNITS:
@@ -305,7 +312,7 @@ class Settings:
         output.addLayout(rates)
         output.addWidget(
             label(
-                "单价将填入 Excel 的分类单价页。留空表示待定，填 0 表示免费。CSV 已填的单价优先。",
+                "单价将填入 Excel 的分类单价页。留空表示待定，填 0 表示免费。下料表中填写的单价优先。",
                 "note",
                 wrap=True,
             )
@@ -352,8 +359,13 @@ class Settings:
         )
         scan = section("扫描识别 · 离线 OCR", "search")
         self.rotation = Choice()
-        for title, angle in [("自动摆正", "auto"), ("原方向", "0"), ("顺时针 90°", "90"),
-                             ("旋转 180°", "180"), ("逆时针 90°", "270")]:
+        for title, angle in [
+            ("自动摆正", "auto"),
+            ("原方向", "0"),
+            ("顺时针 90°", "90"),
+            ("旋转 180°", "180"),
+            ("逆时针 90°", "270"),
+        ]:
             self.rotation.addItem(title, angle)
         self.dpi = Choice()
         for dpi, note in [(220, "标准"), (300, "小字"), (160, "快速"), (400, "精细")]:
@@ -362,14 +374,18 @@ class Settings:
         self.last = field("末页", 6)
         selectors = layout(gap=14)
         for name, widget, weight in [
-            ("PDF 清晰度", self.dpi, 3), ("文字方向", self.rotation, 3),
-            ("起始页", self.first, 2), ("结束页", self.last, 2),
+            ("PDF 清晰度", self.dpi, 3),
+            ("文字方向", self.rotation, 3),
+            ("起始页", self.first, 2),
+            ("结束页", self.last, 2),
         ]:
             selectors.addLayout(labeled(name, widget), weight)
         scan.addLayout(selectors)
         self.tiling = QCheckBox("分块识别大图中的小字")
         scan.addWidget(self.tiling)
-        scan.addWidget(label("每次最多 100 页。扫描明细默认待核，可在结果页对照原图修正后另存。", "note", wrap=True))
+        scan.addWidget(
+            label("每次最多 100 页。扫描明细默认待核，可在结果页对照原图修正后另存。", "note", wrap=True)
+        )
         outer.addStretch()
         self.reset()
 
@@ -396,7 +412,15 @@ class Settings:
         self.first.clear()
         self.last.clear()
         self.tiling.setChecked(True)
-        for control in (*self.prices.values(), self.length, self.width, self.frames, self.parts, self.layouts):
+        for control in (
+            *self.prices.values(),
+            self.length,
+            self.width,
+            self.frames,
+            self.parts,
+            self.layouts,
+            self.worksheet,
+        ):
             control.clear()
         self.length.setEnabled(False)
         self.width.setEnabled(False)
@@ -414,7 +438,9 @@ class Settings:
             return tuple(part.strip() for part in re.split("[,，;；]", widget.text()) if part.strip())
 
         prices = {
-            key: self.decimal(edit, f"每{key}单价") for key, edit in self.prices.items() if edit.text().strip()
+            key: self.decimal(edit, f"每{key}单价")
+            for key, edit in self.prices.items()
+            if edit.text().strip()
         }
         stock = None
         if self.stock.isChecked():
@@ -424,11 +450,15 @@ class Settings:
             raise ValueError("扫描件的起始页和结束页请填正整数，留空表示不限制。")
         project = Project(
             scan=ScanSettings(
-                rotation=self.rotation.currentData(), dpi=self.dpi.currentData(),
-                first=int(start or 1), last=int(end) if end else None, tile=self.tiling.isChecked(),
+                rotation=self.rotation.currentData(),
+                dpi=self.dpi.currentData(),
+                first=int(start or 1),
+                last=int(end) if end else None,
+                tile=self.tiling.isChecked(),
             ),
             **details.values(),
             title=self.title.text(),
+            worksheet=self.worksheet.text().strip(),
             unit=self.unit.currentData(),
             save_csv=self.csv.isChecked(),
             prices=prices,

@@ -22,6 +22,8 @@ from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Font
 
+from drawing.quote_template import LEDGER, RATES, imported_rates, rate_formula
+from drawing.quote_template import PRINT as QUOTE
 from drawing.reports import CABINET_NUMBERS, EXTRA_REPORTS
 from quote_data import ACTIONS, UNITS, date_value, number, prepare_lines, read_csv
 from review_groups import REVIEW, write_review
@@ -59,10 +61,7 @@ from workbook_style import (
     widths,
 )
 
-QUOTE = "报价表（打印版）"
 SUMMARY = "汇总与看板"
-RATES = "分类单价"
-LEDGER = "明细台账（可筛选）"
 DATA_START = 10
 PRINT_WIDTHS = (6, 16, 24, 9.5, 9.5, 8, 8, 11, 7, 12, 14, 14, 9, 32)
 DEFAULT_CONFIG = {
@@ -112,6 +111,7 @@ def short_label(value, limit=80):
 
 def write_rates(ws, lines, prices=None):
     """按大类及单位一次填价。单行已有单价或手工改价优先。"""
+    defaults = imported_rates(lines)
     categories = sorted({line.category for line in lines})
     dims = (24,) + (14,) * len(UNITS) + (14,)
     widths(ws, dims)
@@ -156,7 +156,7 @@ def write_rates(ws, lines, prices=None):
                 ws,
                 r,
                 c,
-                (prices or {}).get(UNITS[c - 2]),
+                defaults.get((label, UNITS[c - 2]), (prices or {}).get(UNITS[c - 2])),
                 bg=INPUT if r % 2 else "F5FAFF",
                 color=BLUE,
                 align="right",
@@ -179,14 +179,6 @@ def write_rates(ws, lines, prices=None):
     validate(ws, [f"B5:H{end}"])
     setup(ws, f"A1:I{end}", one_page=True)
     return category_rows
-
-
-def rate_formula(row, rate_row):
-    # 不直接引用空价格格，避免在表格引擎中产生虚假的零元报价。
-    units = f"'{RATES}'!$B$4:$H$4"
-    prices = f"'{RATES}'!$B${rate_row}:$H${rate_row}"
-    lookup = f"INDEX({prices},1,MATCH(I{row},{units},0))"
-    return f'=IF(COUNTIF({units},I{row})<>1,"",IF({lookup}="","",{lookup}))'
 
 
 def row_quantity(row: int) -> str:
@@ -774,7 +766,18 @@ def write_summary(ws, lines, grand):
     ]:
         span(ws, 5, a, b, label, bg=bg, color=color, align="center")
         span(
-            ws, 6, a, b, formula, formula=True, fmt=fmt, color=color, bg=bg, align="center", bold=True, size=13
+            ws,
+            6,
+            a,
+            b,
+            formula,
+            formula=True,
+            fmt=fmt,
+            color=color,
+            bg=bg,
+            align="center",
+            bold=True,
+            size=13,
         )
     for address in ("F6:H6", "I6:J6"):
         ws.conditional_formatting.add(
@@ -894,7 +897,16 @@ REPORT_VIEWS = [
         "index",
         "图纸目录",
         "按图纸序号排列，保留原图号和图幅。",
-        {"序号": 11, "图号": 16, "图名": 38, "图幅": 12, "比例": 14, "布局": 13, "图层": 22, "文字Handle": 18},
+        {
+            "序号": 11,
+            "图号": 16,
+            "图名": 38,
+            "图幅": 12,
+            "比例": 14,
+            "布局": 13,
+            "图层": 22,
+            "文字Handle": 18,
+        },
     ),
     (
         "materials",
@@ -1020,7 +1032,19 @@ REPORT_VIEWS = [
 ]
 NUMERIC_FIELDS = {
     *CABINET_NUMBERS,
-    "页码", "文字框", "低分行", "旋转", "纠偏", "像素宽", "像素高", "明细", "置信度", "左", "上", "右", "下",
+    "页码",
+    "文字框",
+    "低分行",
+    "旋转",
+    "纠偏",
+    "像素宽",
+    "像素高",
+    "明细",
+    "置信度",
+    "左",
+    "上",
+    "右",
+    "下",
     "尺寸一(mm)",
     "尺寸二(mm)",
     "标注数量",
@@ -1109,7 +1133,12 @@ def write_reports(wb, tables, source):
             ws.sheet_properties.tabColor = GOLD
         labels = [k.replace("图框中心", "标注") if key == "outside" else k for k in columns]
         table_header(
-            ws, title, f"{subtitle}    来源文件  {source.name}", labels, list(columns.values()), count=len(rows)
+            ws,
+            title,
+            f"{subtitle}    来源文件  {source.name}",
+            labels,
+            list(columns.values()),
+            count=len(rows),
         )
         for i, item in enumerate(rows):
             row = HEAD_ROW + 1 + i
@@ -1191,7 +1220,7 @@ def create_workbook(source: Path, rows: list[dict], path: Path, *, tables=None, 
 
             dashboard(wb, tables.cabinet, source, project)
             if not lines:
-                wb.move_sheet("三维结构概览", offset=1-len(wb.sheetnames))
+                wb.move_sheet("三维结构概览", offset=1 - len(wb.sheetnames))
     if project is not None and tables is not None:
         from desktop_checks import write_project_sheet
 

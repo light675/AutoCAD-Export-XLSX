@@ -157,6 +157,12 @@ def xlsx_sheets(path: Path) -> list[Sheet]:
                                     repr((sorted(dict(formula).items()), getattr(formula, "text", None)))
                                 )
                                 continue
+                        if cell.data_type == "n" and isinstance(cell.value, int) and cell.value >= 0:
+                            # 编号可能按 0000 显示。仅对纯零掩码还原前导零，不解释任意 Excel 格式。
+                            mask = cell.number_format or ""
+                            if re.fullmatch("0{2,32}", mask):
+                                values.append(str(cell.value).zfill(len(mask)))
+                                continue
                         values.append(string(cell.value))
                     while values and not values[-1]:
                         values.pop()

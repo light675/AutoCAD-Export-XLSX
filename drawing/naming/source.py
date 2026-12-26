@@ -10,23 +10,12 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from drawing.columns import DIMS, Field, dimension_header, identify
+from drawing.columns import DIMS
+from drawing.part_table import IGNORE_TITLES, TOTALS, Header, cell_text, locate, row_data
 from drawing.tabular import Sheet, read_sheets
-from quote_data import expand_spec, number
+from quote_data import number
 
-from .types import MAX_TARGETS, Header, Item
-
-IGNORE_TITLES = {
-    "三维板件",
-    "扫描原文",
-    "文字定位",
-    "程序日志",
-    "核查清单",
-    "补名记录",
-    "接触关系",
-    "三维问题",
-}
-TOTALS = re.compile(r"^(小计|总计|合计|安装费|运费|含税|大写|subtotal|total)(?:$|[ ：:（(])", re.IGNORECASE)
+from .types import MAX_TARGETS, Item
 
 
 @dataclass
@@ -54,77 +43,10 @@ def checksum(path: Path):
     return digest.hexdigest()
 
 
-def _header_cells(row):
-    fields = {}
-    for index, label in enumerate(row):
-        value = re.sub(r"[\s\n]", "", label)
-        if value in ("对应报价表行", "报价行", "原报价行"):
-            fields[index] = Field("对应报价行")
-        elif value in ("工艺与核对事项", "备注/状态", "附加说明", "工艺标签", "标注"):
-            fields[index] = Field("备注/工艺")
-        elif field := identify(label):
-            fields[index] = field
-    return fields
-
-
-def locate(sheet: Sheet):
-    """原版报表将规格合并在首行，长宽厚放在下一行。下层字段覆盖合并标题。"""
-    for pos, row in enumerate(sheet.rows[:80]):
-        fields = _header_cells(row)
-        offset = 1
-        if pos + 1 < len(sheet.rows):
-            secondary = _header_cells(sheet.rows[pos + 1])
-            if (
-                len({f.key for f in secondary.values()} & set(DIMS)) >= 2
-                and {"部件名称", "部件编号", "规格"} & {f.key for f in fields.values()}
-                and "部件名称" not in {f.key for f in secondary.values()}
-            ):
-                fields = {idx: f for idx, f in fields.items() if f.key != "规格"}
-                fields.update(secondary)
-                offset = 2
-        if not dimension_header(f.key for f in fields.values()):
-            continue
-        name_cells = [c for c, f in fields.items() if f.key == "部件名称"]
-        if len(name_cells) > 1:
-            exact = [c for c in name_cells if sheet.cell(pos, c).strip() in ("部件名称", "板件名称")]
-            if len(exact) != 1:
-                raise ValueError(f"工作表「{sheet.title}」有多个名称列，请保留一个明确的部件名称列。")
-            name_cells = exact
-        if any(sum(f.key == key for f in fields.values()) > 1 for key in DIMS):
-            raise ValueError(f"工作表「{sheet.title}」含重复的尺寸列，请核对表头。")
-        if len(name_cells) == 0 and not (
-            {"部件编号", "图层", "备注/工艺", "数量", "原始行"} & {f.key for f in fields.values()}
-        ):
-            continue
-        column = name_cells[0] + 1 if name_cells else sheet.width + 1
-        return Header(sheet.title, pos + 1, pos + offset + 1, column, not name_cells), fields
-    return None
-
-
-def _text(sheet: Sheet, r: int, c: int):
-    return "" if (r, c) in sheet.formulas else sheet.cell(r, c).strip()
-
-
 def _positive(value, *, dim=False, quantity=False):
     result = number(value, dim=dim, quantity=quantity)
     if result is None or result <= 0 or result > 1e8:
         return None
-    return result
-
-
-def _row_data(sheet: Sheet, row: int, fields):
-    result = {}
-    for column, field in fields.items():
-        text = _text(sheet, row, column)
-        if not text:
-            continue
-        key = field.key
-        if key in ("备注/工艺", "原始行") and key in result:
-            result[key] += " ｜ " + text
-        elif key not in result:
-            result[key] = field.format(text)
-    if "规格" in result:
-        expand_spec(result)
     return result
 
 
@@ -163,8 +85,8 @@ def _entries(sheet: Sheet, i: int, header: Header, fields):
             continue
         if any(TOTALS.match(v.strip()) for v in sheet.rows[r][:3]):
             continue
-        record = _row_data(sheet, r, fields)
-        record["部件名称"] = _text(sheet, r, header.name_column - 1)
+        record = row_data(sheet, r, fields)
+        record["部件名称"] = cell_text(sheet, r, header.name_column - 1)
         item = as_item(record, f"S{i + 1}R{r + 1}", sheet.title, r + 1, header.name_column)
         if not _is_data_line(item, record):
             continue

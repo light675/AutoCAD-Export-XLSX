@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cutlist_parser import normalize_text
 from desktop_models import Project, Result
+from drawing.quote_template import line_price
 from quote_data import prepare_lines
 from review_groups import collect_groups
 from workbook_style import (
@@ -41,8 +42,10 @@ def drawing_clients(rows):
     return sorted({r["客户姓名"].strip() for r in rows if r.get("客户姓名", "").strip()})
 
 
-def check_tables(tables, project: Project, *, from_csv=False):
+def check_tables(tables, project: Project, *, from_csv=False, table_format=""):
     """补充独立于图纸格式的检查。保留 DXF 原客户字段，绝不改写历史归组依据。"""
+    if from_csv and not table_format:
+        table_format = "CSV"
     issues = tables.issues
 
     def add(level, reason, description, *, obj="", raw="", source=None):
@@ -51,7 +54,7 @@ def check_tables(tables, project: Project, *, from_csv=False):
             {
                 "级别": level,
                 "问题类型": reason,
-                "来源表": "下料 CSV" if from_csv else "图纸扫描",
+                "来源表": (row.get("识别来源") or f"下料 {table_format}") if table_format else "图纸扫描",
                 "对象/编号": obj,
                 "详细说明": description,
                 "布局": row.get("布局", ""),
@@ -85,13 +88,20 @@ def check_tables(tables, project: Project, *, from_csv=False):
         )
 
     lines = prepare_lines(tables.latest)
-    # 仅对完全相同的 CSV 记录分组，避免同一柜体下的不同板件被误判。
+    # 仅对完全相同的下料记录分组，避免同一柜体下的不同板件被误判。
     # 多个安装位置可以使用相同板件，因此始终保留明细，由用户决定取舍。
-    if from_csv:
+    if table_format:
         repeated = defaultdict(list)
         for row_number, line in enumerate(lines, 10):
             if line.action == "计入":
-                repeated[tuple(sorted(line.source.items()))].append((row_number, line))
+                key = tuple(
+                    sorted(
+                        (k, v)
+                        for k, v in line.source.items()
+                        if k not in {"识别来源", "_source_row", "_source_sheet"}
+                    )
+                )
+                repeated[key].append((row_number, line))
         for group in repeated.values():
             if len(group) < 2:
                 continue
@@ -101,13 +111,13 @@ def check_tables(tables, project: Project, *, from_csv=False):
                 positions += "等"
             add(
                 "中-核对用量",
-                "CSV 存在相同明细",
+                f"{table_format} 存在相同明细",
                 f"报价第 {positions} 行共 {len(group)} 条记录完全相同。请核对安装位置及用量，已全部保留待核。",
                 obj=first.code,
                 source=first.source,
             )
             for _, line in group:
-                line.source["疑似待复核/提示"] = "CSV 明细相同，请核对用量"
+                line.source["疑似待复核/提示"] = f"{table_format} 明细相同，请核对用量"
     unnumbered = defaultdict(list)
     for index, line in enumerate(lines, 10):
         if line.action == "排除":
@@ -116,7 +126,7 @@ def check_tables(tables, project: Project, *, from_csv=False):
         label = line.code or line.frame or f"报价第 {index} 行"
         if not line.code:
             unnumbered[line.frame or "无图框"].append(line)
-        if from_csv and line.reason:
+        if table_format and line.reason:
             add(
                 "中-下料数据",
                 "下料明细待核",
@@ -138,7 +148,7 @@ def check_tables(tables, project: Project, *, from_csv=False):
                 )
                 note = row.get("疑似待复核/提示", "")
                 row["疑似待复核/提示"] = "；".join(filter(None, [note, "超出板材尺寸"]))
-    if unnumbered and not from_csv:
+    if unnumbered and not table_format:
         add(
             "中-编号缺失",
             "板件未标编号",
@@ -158,9 +168,7 @@ def check_tables(tables, project: Project, *, from_csv=False):
                 source=groups[0][0][1].source,
             )
     lines = prepare_lines(tables.latest)
-    missing = sum(
-        line.action == "计入" and line.price is None and line.unit not in project.prices for line in lines
-    )
+    missing = sum(line.action == "计入" and line_price(line, project.prices) is None for line in lines)
     if missing:
         add(
             "提示-未定价",
@@ -208,9 +216,7 @@ def price_snapshot(lines, prices):
     included = 0
     missing = 0
     for line in lines:
-        price = line.price
-        if price is None and not line.source.get("单价"):
-            price = prices.get(line.unit)
+        price = line_price(line, prices)
         amount = ""
         if line.action == "计入":
             included += 1
@@ -377,4 +383,4 @@ def write_project_sheet(wb, project, source, tables, lines):
         r, c = 18 + i // 4, 1 + (i % 4) * 2
         ws.row_dimensions[r].height = 28
         link(span(ws, r, c, c + 1, name, align="center", bg=MINT, separator=PAPER, bottom=PAPER), name, "A1")
-    setup(ws, f"A1:H{max(20, 17+(len(destinations)+3)//4)}", one_page=True)
+    setup(ws, f"A1:H{max(20, 17 + (len(destinations) + 3) // 4)}", one_page=True)

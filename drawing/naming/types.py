@@ -92,15 +92,6 @@ class Item:
 
 
 @dataclass(frozen=True)
-class Header:
-    sheet: str
-    row: int
-    data: int
-    name_column: int
-    append: bool
-
-
-@dataclass(frozen=True)
 class Suggestion:
     key: str
     name: str

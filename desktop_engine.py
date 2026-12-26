@@ -75,7 +75,9 @@ def sample_drawing(path):
         x = (i % 3) * 1300
         y = -(i // 3) * 900
         layout.add_lwpolyline(
-            [(x, y), (x + 1000, y), (x + 1000, y + 600), (x, y + 600)], close=True, dxfattribs={"layer": "图框"}
+            [(x, y), (x + 1000, y), (x + 1000, y + 600), (x, y + 600)],
+            close=True,
+            dxfattribs={"layer": "图框"},
         )
         layout.add_text("下单日期 2026-06-18", dxfattribs={"insert": (x + 50, y + 640), "height": 16})
         layout.add_mtext(body, dxfattribs={"insert": (x + 60, y + 450), "char_height": 18})
@@ -86,13 +88,13 @@ def sample_drawing(path):
 def export_to_stage(source: Path | None, stage: Path, project: Project, progress=lambda _: None) -> Result:
     from csv_to_quote_xlsx import create_workbook
     from desktop_checks import check_tables, make_result
+    from drawing.parts_import import read_parts
     from export_factory_csv import (
         ExportTables,
         add_issue,
         analyze_dxf,
         write_reports_csv,
     )
-    from quote_data import read_csv
 
     project.validate()
     if project.logo:
@@ -113,13 +115,17 @@ def export_to_stage(source: Path | None, stage: Path, project: Project, progress
         raise FileNotFoundError(f"找不到 {source.name}，请重新添加。")
     if source.stat().st_size == 0:
         raise ValueError("文件为空，请重新选择图纸或下料表。")
-    is_csv = source.suffix.lower() == ".csv"
-    if is_csv:
+    table_format = source.suffix[1:].upper() if source.suffix.lower() in (".csv", ".xlsx") else ""
+    if table_format:
         progress("读取下料表")
-        rows = read_csv(source)
+        loaded = read_parts(source, project.worksheet)
+        rows = loaded.rows
         if not rows:
             raise ValueError("下料表只有表头，没有数据行。")
         tables = ExportTables(latest=rows)
+        for warning in loaded.warnings:
+            add_issue(tables.issues, "低-导入提示", "工作表取值说明", warning, obj=loaded.sheet)
+            tables.issues[-1]["来源表"] = loaded.sheet
     elif source.suffix.lower() in SCAN_SUFFIXES:
         from drawing.scans.pipeline import analyze_scan
 
@@ -152,12 +158,12 @@ def export_to_stage(source: Path | None, stage: Path, project: Project, progress
     else:
         raise ValueError("请选择 DXF、下料表、PDF 或扫描图片。")
     progress("核对版本、尺寸、数量与客户资料")
-    lines = check_tables(tables, project, from_csv=is_csv)
+    lines = check_tables(tables, project, table_format=table_format)
     if tables.cabinet is not None:
         from drawing.cabinet.exchange import write_model
 
         write_model(tables.cabinet.assembly, stage / "三维检查" / "柜体模型.json")
-    if project.save_csv and not is_csv:
+    if project.save_csv and not table_format:
         progress("写入 CSV 明细")
         write_reports_csv(source, tables, stage / "CSV", skip_empty=True)
     suffix = "定制产品报价表" if lines else "图纸清单"

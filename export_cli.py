@@ -13,9 +13,9 @@ from pathlib import Path
 def parser_for(mode: str):
     parser = argparse.ArgumentParser(
         description={
-            "all": "将 DXF 导出为 Excel 和 CSV，也可单独传入下料 CSV。",
+            "all": "将 DXF 导出为 Excel 和 CSV，也可单独传入下料 CSV 或 XLSX。",
             "csv": "导出 DXF 的下料、加工、图纸和核查 CSV。",
-            "xlsx": "将下料 CSV 转成可打印的 Excel 报价表。",
+            "xlsx": "将下料 CSV 或 XLSX 转成可打印的 Excel 报价表。",
         }[mode]
     )
     parser.add_argument("files", nargs="*", type=Path, help="文件或文件夹，可一次传入多个")
@@ -46,8 +46,12 @@ def choose_files():
         return [
             Path(f)
             for f in filedialog.askopenfilenames(
-                title="选择 DXF 图纸或下料 CSV（可多选）",
-                filetypes=[("图纸和下料表", "*.dxf *.csv"), ("DXF 图纸", "*.dxf"), ("下料表", "*.csv")],
+                title="选择 DXF 图纸或下料 CSV 或 XLSX（可多选）",
+                filetypes=[
+                    ("图纸和下料表", "*.dxf *.csv *.xlsx"),
+                    ("DXF 图纸", "*.dxf"),
+                    ("下料表", "*.csv *.xlsx"),
+                ],
             )
         ]
     except tk.TclError as exc:
@@ -90,14 +94,14 @@ def export_one(path: Path, args, mode: str):
     if not path.is_file():
         raise FileNotFoundError(f"找不到文件 {path}")
     out = args.output_dir or path.parent
-    if ext == ".csv" and mode != "csv":
+    if ext in (".csv", ".xlsx") and mode != "csv":
         from csv_to_quote_xlsx import convert_csv_to_xlsx, quote_name
 
         return convert_csv_to_xlsx(path, unused(out / quote_name(path)))
     if ext in (".dwg", ".dwf", ".dwfx"):
         raise ValueError(f"暂不直接读取 {ext.upper()}。请用原始 CAD 源图另存为 DXF，修改后缀无效。")
     if ext != ".dxf" or mode == "xlsx":
-        raise ValueError("此命令需要下料 CSV" if mode == "xlsx" else "此命令需要 DXF 图纸")
+        raise ValueError("此命令需要下料 CSV 或 XLSX" if mode == "xlsx" else "此命令需要 DXF 图纸")
     from dxf_reader import FRAME_LAYERS, PROCESS_LAYERS
     from export_factory_csv import numbered_reports, process_dxf
 
@@ -137,7 +141,7 @@ def run(mode="all", argv=None):
         try:
             args.files = choose_files()
         except (ImportError, RuntimeError, OSError) as exc:
-            print(f"无法打开文件选择框，请将 DXF 或 CSV 拖到一键导出.cmd 上。{exc}", file=sys.stderr)
+            print(f"无法打开文件选择框，请将 DXF、CSV 或 XLSX 拖到一键导出.cmd 上。{exc}", file=sys.stderr)
             return 1
         if not args.files:
             return 0
@@ -161,7 +165,7 @@ def run(mode="all", argv=None):
             files.append(item)
     if not files:
         print(
-            "没有可处理的文件。请传入下料 CSV。"
+            "没有可处理的文件。请传入下料 CSV 或 XLSX。"
             if mode == "xlsx"
             else "没有可处理的文件。请传入 .dxf 图纸，DWG 和 DWF 需要先转换。",
             file=sys.stderr,
@@ -178,7 +182,9 @@ def run(mode="all", argv=None):
             else:
                 failed += 1
         except ImportError as exc:
-            print(f"[缺少依赖] {exc}。请用当前 Python 执行 -m pip install -r requirements.txt", file=sys.stderr)
+            print(
+                f"[缺少依赖] {exc}。请用当前 Python 执行 -m pip install -r requirements.txt", file=sys.stderr
+            )
             failed += 1
         except Exception as exc:
             # 单张文件不可读或被占用不影响下一张。返回非零退出码供批处理识别。

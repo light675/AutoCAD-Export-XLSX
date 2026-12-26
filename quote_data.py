@@ -1,12 +1,10 @@
 # SPDX-FileCopyrightText: 2026 light675
 # SPDX-License-Identifier: Apache-2.0
 
-"""读取不同来源的下料 CSV。标识符始终按文本处理，不猜测缺失的价格。"""
+"""读取不同来源的下料明细。标识符始终按文本处理，不猜测缺失的价格。"""
 
 from __future__ import annotations
 
-import csv
-import io
 import math
 import re
 from dataclasses import dataclass
@@ -117,64 +115,10 @@ def expand_spec(row: dict):
 
 
 def read_csv(path: Path) -> list[dict]:
-    raw = path.read_bytes()
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        text = raw.decode("utf-16")
-    else:
-        try:
-            text = raw.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = raw.decode("gb18030")
-    if not text.strip():
-        raise ValueError("CSV 为空")
-    text = text.lstrip("\r\n")
-    text = re.sub(r"^sep=[,;\t]\r?\n", "", text, count=1, flags=re.I)
-    if not text.strip():
-        raise ValueError("CSV 缺少表头")
-    header = text.splitlines()[0]
-    sep = max(",;\t", key=header.count)
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=sep, strict=True)
-    names = [s.strip() for s in next(reader)]
-    canonical = {_key(alias): name for name, aliases in ALIASES.items() for alias in (name, *aliases)}
-    # 显式标准列优先，避免把同时存在的“产品名称”和“部件名称”混为一列。
-    fields, units = [], {}
-    for col in names:
-        name = _key(col)
-        target = canonical.get(name, col)
-        unit_match = re.fullmatch(r"(.+?)(毫米|厘米|公分|米|cm|mm|m)", name)
-        if unit_match:
-            dim = canonical.get(unit_match[1])
-            if dim in ("长(mm)", "宽(mm)", "厚(mm)"):
-                target = dim
-                if unit_match[2] not in ("mm", "毫米"):
-                    units[dim] = unit_match[2]
-        if target != col and target in names:
-            if target in ("长(mm)", "宽(mm)", "厚(mm)"):
-                raise ValueError(f"CSV 同时包含 {col} 和 {target}，请只保留一列尺寸")
-            target = col
-        if target and target in fields:
-            raise ValueError(f"CSV 重复列 {target}，请确认表头")
-        fields.append(target)
-    required = ("部件名称",) if "规格" in fields else ("部件名称", "长(mm)", "宽(mm)", "数量")
-    missing = [key for key in required if key not in fields]
-    if missing:
-        raise ValueError("CSV 缺少列 " + "、".join(missing) + "。请使用下料明细或最新定稿表。")
-    result = []
-    for row in reader:
-        if not any(s.strip() for s in row):
-            continue
-        if len(row) > len(fields) and any(row[len(fields) :]):
-            raise ValueError(f"CSV 第 {reader.line_num} 行超出表头列数，请检查引号和分隔符")
-        record = {k: v.strip() for k, v in zip(fields, row) if k}
-        if not record.get("原始行"):
-            record["原始行"] = " | ".join(row)
-        for key, unit in units.items():
-            value = record.get(key)
-            if value and number(value) is not None:
-                record[key] = value + unit
-        expand_spec(record)
-        result.append(record)
-    return result
+    """保留命令行和第三方脚本原有入口。CSV 与 XLSX 采用统一的字段识别规则。"""
+    from drawing.parts_import import read_parts
+
+    return read_parts(path).rows
 
 
 def number(value, *, dim=False, quantity=False):
@@ -300,9 +244,17 @@ def prepare_lines(rows: list[dict]) -> list[Line]:
         if (
             status.startswith(("历史旧版", "同日重复框", "汇总表参考", "框外候选"))
             or "作废" in status + flags + note
+            or row.get("处理") == "排除"
         ):
             action = "排除"
-            reasons.insert(0, status if "作废" not in status + flags + note else "作废")
+            reasons.insert(
+                0,
+                "源表排除"
+                if row.get("处理") == "排除"
+                else status
+                if "作废" not in status + flags + note
+                else "作废",
+            )
         result.append(
             Line(
                 row,

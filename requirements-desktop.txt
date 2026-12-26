@@ -1,5 +1,3 @@
 -r requirements.txt
 -r requirements-scan.txt
-lxml>=5.3
-defusedxml>=0.7.1
 PySide6-Essentials==6.10.1

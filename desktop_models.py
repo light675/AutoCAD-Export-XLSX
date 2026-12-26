@@ -35,6 +35,7 @@ class Project:
     title: str = "全屋定制产品报价表"
     note: str = ""
     unit: str = "mm"
+    worksheet: str = ""
     layouts: tuple[str, ...] = ()
     frame_layers: tuple[str, ...] = ()
     part_layers: tuple[str, ...] = ()
@@ -118,7 +119,7 @@ def source_paths(paths):
                 good.extend(items)
             elif path.suffix.lower() in (".dwg", ".dwf", ".dwfx"):
                 warnings.append(f"{path.name} 需要从 CAD 源图另存为 DXF，修改后缀无效。")
-            elif path.suffix.lower() not in {".dxf", ".csv", *SCAN_SUFFIXES} or not path.is_file():
+            elif path.suffix.lower() not in {".dxf", ".csv", ".xlsx", *SCAN_SUFFIXES} or not path.is_file():
                 warnings.append(f"跳过无法读取或格式不支持的文件 {path.name}。")
             else:
                 good.append(path)
