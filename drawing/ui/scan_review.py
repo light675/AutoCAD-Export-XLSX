@@ -23,11 +23,13 @@ from PySide6.QtWidgets import (
 
 from desktop_style import Choice, button, frame, label, layout
 from drawing.scans.drafts import Session, save_session
+from drawing.scans.grid import Area, EmptyArea, reread_area
 from drawing.scans.regions import Selection, adopt, matching_header, overlaps, position, recognize_selection
 from drawing.scans.review import EDITABLE, Review
 
 from .scan_actions import SelectionDialog
 from .scan_canvas import SheetImage
+from .scan_grid import GridDialog
 from .tasks import ReaderJob
 
 COLS = ("处理", "图框ID", *EDITABLE)
@@ -107,6 +109,8 @@ class ScanDialog(QDialog):
         self.rows = session.rows if session else [{**row, "处理": "待核"} for row in self.review.items]
         self.reader = ReaderJob(self, "正在放大所选行并离线重读…")
         self.reader.completed.connect(self.offer_selection)
+        self.grid_reader = ReaderJob(self, "正在识别选中表格…")
+        self.grid_reader.completed.connect(self.show_grid)
         outer = layout(self, vertical=True, margin=18, gap=9)
         header = layout(gap=8)
         header.addWidget(label("扫描复核", "heading"))
@@ -123,10 +127,17 @@ class ScanDialog(QDialog):
         self.crop.setToolTip("按住鼠标左键框选一行。右键取消。")
         self.crop.toggled.connect(self.toggle_crop)
         self.image.selected.connect(self.selected)
-        self.image.cancelled.connect(lambda: self.crop.setChecked(False))
+        self.image.cancelled.connect(self.cancel_select)
         header.addWidget(self.crop)
-        header.addWidget(button("适合窗口", self.image.fit, "flat"))
-        header.addWidget(button("放大选区", self.image.detail, "flat", "search"))
+        self.grid_tool = button("框选表格", style="flat", glyph="sheet")
+        self.grid_tool.setCheckable(True)
+        self.grid_tool.setToolTip("框住表格明细，可一次分列多行。缺少表头时请手工指定列名。")
+        self.grid_tool.toggled.connect(self.toggle_grid)
+        header.addWidget(self.grid_tool)
+        self.fit_page = button("适合窗口", self.image.fit, "flat")
+        self.zoom_row = button("放大选区", self.image.detail, "flat", "search")
+        header.addWidget(self.fit_page)
+        header.addWidget(self.zoom_row)
         self.save_draft = button("保存进度", self.save_progress, "flat", "folder")
         self.save_draft.setToolTip("在扫描复核目录保存一份新进度，可从核查结果继续。")
         header.addWidget(self.save_draft)
@@ -159,7 +170,7 @@ class ScanDialog(QDialog):
         for i, width in enumerate((70, 115, 100, 171, 91, 91, 91, 73, 180)):
             self.table.setColumnWidth(i, width)
         self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.Stretch)
-        self.table.horizontalHeader().setMinimumSectionSize(65)
+        self.table.horizontalHeader().setMinimumSectionSize(50)
         pane.addWidget(self.table, 1)
         panes.addWidget(lower)
         panes.setChildrenCollapsible(False)
@@ -205,7 +216,7 @@ class ScanDialog(QDialog):
             QMessageBox.warning(self, "无法打开此页", str(exc))
 
     def change_page(self):
-        self.crop.setChecked(False)
+        self.cancel_select()
         page = self.pages.currentData()
         records = {k: item for k, item in self.review.lines.items() if item["页码"] == page}
         if getattr(self, "displayed", None) != page:
@@ -292,21 +303,80 @@ class ScanDialog(QDialog):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if hasattr(self, "guide"):
-            self.guide.setVisible(self.width() >= 960)
+        if hasattr(self, "save_draft"):
+            self.guide.setVisible(self.width() >= 1040)
+            compact = self.width() < 910
+            self.fit_page.setText("适合" if compact else "适合窗口")
+            self.zoom_row.setText("放大" if compact else "放大选区")
+            self.save_draft.setText("存档" if compact else "保存进度")
+            if getattr(self, "_compact_table", None) != (self.width() < 1070):
+                self._compact_table = self.width() < 1070
+                widths = (
+                    (57, 98, 77, 110, 69, 69, 69, 52)
+                    if self._compact_table
+                    else (70, 115, 100, 171, 91, 91, 91, 73)
+                )
+                for i, value in enumerate(widths):
+                    self.table.setColumnWidth(i, value)
+
+    def cancel_select(self):
+        self.crop.setChecked(False)
+        self.grid_tool.setChecked(False)
+
+    def toggle_grid(self, enabled):
+        if enabled:
+            self.crop.setChecked(False)
+        self.grid_tool.setText("取消分列" if enabled else "框选表格")
+        self._set_tool(enabled, "框住多行 · 右键取消")
 
     def toggle_crop(self, enabled):
-        self.image.set_selecting(enabled)
+        if enabled:
+            self.grid_tool.setChecked(False)
         self.crop.setText("取消框选" if enabled else "框选重读")
-        self.guide.setText("拖出一行 · 右键取消" if enabled else "滚轮缩放  ·  拖动平移")
+        self._set_tool(enabled, "拖出一行 · 右键取消")
+
+    def _set_tool(self, enabled, hint):
+        self.image.set_selecting(enabled)
+        self.guide.setText(hint if enabled else "滚轮缩放  ·  拖动平移")
         if enabled:
             self.image.setFocus()
 
+    def show_grid(self, area):
+        if area.page != self.pages.currentData():
+            return
+        dialog = GridDialog(self, area)
+        if dialog.exec() == QDialog.Accepted and dialog.keys:
+            self.model.dirty = True
+            self.change_page()
+            self.anchor.setCurrentIndex(self.anchor.findData(dialog.keys[0]))
+        dialog.deleteLater()
+
+    def grid_selection(self, n, rect, size):
+        # 首次识别保留了文字框，无需为了分列再次调用 OCR。旧进度没有缓存时才局部重读。
+        try:
+            area = Area.select(
+                n,
+                rect,
+                self.review.words.get(n, []),
+                native=self.review.pages[n].get("读取方式") == "PDF 文字层",
+            )
+        except EmptyArea:
+            self.grid_reader.start(reread_area, self.review.image(n), n, size, rect)
+            return
+        except ValueError as exc:
+            QMessageBox.warning(self, "请调整选区", str(exc))
+            return
+        self.show_grid(area)
+
     def selected(self, rect):
-        self.crop.setChecked(False)
+        grid = self.grid_tool.isChecked()
+        self.cancel_select()
         n = self.pages.currentData()
         page = self.review.pages[n]
         size = page["像素宽"], page["像素高"]
+        if grid:
+            self.grid_selection(n, rect, size)
+            return
         header = matching_header(self.review, n, rect)
         self.reader.start(recognize_selection, self.review.image(n), n, size, rect, header)
 
@@ -389,8 +459,8 @@ class ScanDialog(QDialog):
         QMessageBox.information(self, "复核版已保存", f"已保存新文件，未覆盖原表。\n{out}")
 
     def reject(self):
-        if self.crop.isChecked():
-            self.crop.setChecked(False)
+        if self.crop.isChecked() or self.grid_tool.isChecked():
+            self.cancel_select()
             return
         if (
             self.model.dirty
@@ -405,6 +475,7 @@ class ScanDialog(QDialog):
         ):
             return
         self.reader.stop()
+        self.grid_reader.stop()
         super().reject()
 
 

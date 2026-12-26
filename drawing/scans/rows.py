@@ -118,12 +118,16 @@ def _cells(words, header):
 
 
 def _structured(row: list[Word], header) -> Reading | None:
-    cells = _cells(row, header)
+    unit = next((field.unit for _, field in header if field.key == "规格"), "")
+    return read_cells(row, _cells(row, header), unit)
+
+
+def read_cells(row: list[Word], cells: dict[str, list[str]], unit: str = "") -> Reading | None:
+    """自动表头与人工分列采用相同的单位、缺项和冲突处理。"""
     fields = {k: " ".join(parts) for k, parts in cells.items()}
     if fields.get("部件名称", "") in ("合计", "总计", "小计", "汇总"):
         return None
     if "规格" in fields:
-        unit = next((field.unit for _, field in header if field.key == "规格"), "")
         expand_spec(fields, unit=unit)
     dims = [number(fields.get(k), dim=True) for k in DIMS]
     # 不能凭一串数字猜一行，至少存在两边或一个明确的规格。

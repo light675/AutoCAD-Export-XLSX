@@ -58,7 +58,7 @@ def matching_header(review: Review, page, rect):
     return key, words
 
 
-def _read_image(path: Path, size, rect):
+def _read_image(path: Path, size, rect, *, table=False):
     width, height = size
     x1, y1, x2, y2 = rect
     if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
@@ -70,17 +70,20 @@ def _read_image(path: Path, size, rect):
         crop = image.crop((int(x1 * sx), int(y1 * sy), math.ceil(x2 * sx), math.ceil(y2 * sy))).convert("RGB")
     if min(crop.size) < 6 or crop.width < 16:
         raise ValueError("选区太小，请框住一整行标注。")
-    factor = min(3.0, 2000 / max(crop.size), max(1, 112 / crop.height))
+    if table:
+        factor = min(2.5, 3200 / max(crop.size), max(1, 1900 / max(crop.size)))
+    else:
+        factor = min(3.0, 2000 / max(crop.size), max(1, 112 / crop.height))
     if factor != 1:
         crop = crop.resize(tuple(max(10, round(v * factor)) for v in crop.size), Image.Resampling.LANCZOS)
     return ImageOps.expand(crop, border=18, fill="white")
 
 
-def recognize_selection(path: Path, page: int, size, rect: Rect, header=("", []), *, engine=None):
+def recognize_words(path: Path, page: int, size, rect: Rect, *, engine=None, table=False):
     from .pipeline import _engine, read_page
-    from .rows import lines, read_single_row, without_fragments
+    from .rows import without_fragments
 
-    image = _read_image(path, size, rect)
+    image = _read_image(path, size, rect, table=table)
     page_data = read_page(image, page, ScanSettings(rotation="0"), engine or _engine(), straighten=False)
     x, y, x2, y2 = rect
 
@@ -93,6 +96,13 @@ def recognize_selection(path: Path, page: int, size, rect: Rect, header=("", [])
         top, bottom = (coordinate(y, y2, image.height, v) for v in (word.y1, word.y2))
         if left < right and top < bottom:
             words.append(Word(word.text, word.score, left, top, right, bottom))
+    return words
+
+
+def recognize_selection(path: Path, page: int, size, rect: Rect, header=("", []), *, engine=None):
+    from .rows import lines, read_single_row
+
+    words = recognize_words(path, page, size, rect, engine=engine)
     groups = lines(words)
     if not groups:
         return Selection(page, rect, "", None, [], "未读到文字，可在选区手动补录。")

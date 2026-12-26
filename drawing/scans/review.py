@@ -76,6 +76,31 @@ def _headers(values, lines, pages):
     return result
 
 
+def _words(values, lines):
+    """兼容没有文字框缓存的早期进度。所有坐标必须位于原定位范围内。"""
+    if not isinstance(values, list) or len(values) > MAX_TOTAL_BOXES:
+        raise ValueError("扫描文字框数量异常。")
+    pages = {}
+    for item in values:
+        if not isinstance(item, list) or len(item) != 7:
+            raise ValueError("扫描文字框格式无效。")
+        anchor, text, score, x1, y1, x2, y2 = item
+        entry = lines[anchor]
+        if (
+            not isinstance(text, str)
+            or len(text) > 32000
+            or any(type(v) is not int for v in (x1, y1, x2, y2))
+            or not (entry["左"] <= x1 < x2 <= entry["右"] and entry["上"] <= y1 < y2 <= entry["下"])
+            or score is not None
+            and (type(score) not in (int, float) or not 0 <= score <= 1)
+        ):
+            raise ValueError("扫描文字框与原文定位不符。")
+        pages.setdefault(entry["页码"], []).append(
+            Word(text, 1.0 if score is None else score, x1, y1, x2, y2)
+        )
+    return pages
+
+
 @dataclass
 class Review:
     directory: Path
@@ -86,6 +111,7 @@ class Review:
     base_keys: frozenset[str]
     source: str = ""
     headers: dict[str, list[Word]] = field(default_factory=dict)
+    words: dict[int, list[Word]] = field(default_factory=dict)
 
     @classmethod
     def open(cls, folder: Path) -> Review:
@@ -119,7 +145,15 @@ class Review:
                 raise ValueError("扫描原文与明细无法对应。")
             headers = _headers(data.get("headers", {}), lines, pages)
             return cls(
-                directory, pages, lines, items, digest, frozenset(lines), data.get("source", ""), headers
+                directory,
+                pages,
+                lines,
+                items,
+                digest,
+                frozenset(lines),
+                data.get("source", ""),
+                headers,
+                _words(data.get("words", []), lines),
             )
         except (
             KeyError,
@@ -138,7 +172,7 @@ class Review:
 
     @staticmethod
     def reader(evidence):
-        if evidence.get("类型") in ("手工框选", "框选重读"):
+        if evidence.get("类型") in ("手工框选", "框选重读", "框选表格"):
             return evidence["类型"]
         return "PDF 文字层" if evidence.get("置信度") is None else "OCR"
 

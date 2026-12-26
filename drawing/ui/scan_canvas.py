@@ -44,13 +44,18 @@ class SheetImage(QGraphicsView):
         self.set_selecting(False)
         self.references.clear()
         self.scene().clear()
-        self.scene().addPixmap(pixmap)
+        self.paper=self.scene().addPixmap(pixmap)
         self.setSceneRect(QRectF(pixmap.rect()))
         self.sx, self.sy = pixmap.width() / page["像素宽"], pixmap.height() / page["像素高"]
         pen = QPen(QColor("#008663"), 2)
         pen.setCosmetic(True)
         self.mark = self.scene().addRect(QRectF(), pen, QColor(24, 193, 138, 36))
         self.fit()
+
+    def area_pixmap(self,rect):
+        x,y,right,bottom=rect
+        region=QRectF(self.sx*x,self.sy*y,self.sx*(right-x),self.sy*(bottom-y))
+        return self.paper.pixmap().copy(region.toAlignedRect())
 
     def box(self, info):
         return QRectF(

@@ -244,6 +244,10 @@ def save_review(tables, stage, source=""):
     meta = {
         "version": 1,
         "headers": headers,
+        # 紧凑保存原始分框，方便复核时框选多行，不必再次执行 OCR。
+        "words": [
+            [w[k] for k in ("定位号", "文字", "置信度", "左", "上", "右", "下")] for w in tables.ocr_cells
+        ],
         "source": source,
         "pages": tables.ocr_pages,
         "lines": tables.ocr_lines,
