@@ -69,7 +69,8 @@ def locator_test(samples, root, window, app):
 
     stage = root / "locator"
     stage.mkdir()
-    result = export_to_stage(samples / examples.DEMO_NAME, stage, Project(), with_locator=True)
+    project = Project(prices={"平方": 187.30})
+    result = export_to_stage(samples / examples.DEMO_NAME, stage, project, with_locator=True)
     require(result.locator and len(result.sources) == 8, "缺少定位索引")
     window.results.set_results([("练习", result)])
     window.show_page(1)
@@ -87,7 +88,28 @@ def locator_test(samples, root, window, app):
         require(dialog.sheet.marks[dialog.canvas.selected].codes == ["B03"], "定位到了其他编号")
         dialog.show_frame()
         require(not dialog.canvas.grab().isNull(), "简图渲染失败")
-        return {"located": len(result.sources), "marks": len(dialog.sheet.marks)}
+        from .offers.pdf import save_pdf
+        from .offers.reader import read_offer
+        from .offers.workbook import export_excel
+
+        snapshot = read_offer(stage / result.workbook)
+        require(snapshot.pending == 5 and snapshot.offer.products == 3, "客户单计入范围不正确")
+        require(
+            int(snapshot.offer.total * 100) == result.counts["subtotal_cents"], "客户单金额与原报价不一致"
+        )
+        window.show_page(5)
+        window.offers.loaded(snapshot)
+        app.processEvents()
+        pdf = window.offers.preview.payload
+        require(pdf and window.offers.preview.page.maximum() == 1, "客户报价 PDF 预览不可用")
+        save_pdf(pdf, root / "客户报价.pdf")
+        export_excel(snapshot.offer, root / "客户报价.xlsx")
+        return {
+            "located": len(result.sources),
+            "marks": len(dialog.sheet.marks),
+            "customer_products": snapshot.offer.products,
+            "customer_pdf_bytes": len(pdf),
+        }
     finally:
         dialog.close()
 

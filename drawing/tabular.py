@@ -44,6 +44,7 @@ class Sheet:
     encoding: str = "utf-8-sig"
     newline: str = "\r\n"
     preamble: str = ""
+    numbers: set[tuple[int, int]] = field(default_factory=set, repr=False)
 
     def cell(self, row: int, column: int) -> str:
         if not (0 <= row < len(self.rows) and 0 <= column < len(self.rows[row])):
@@ -126,7 +127,7 @@ def check_zip(path: Path):
         raise ValueError("无法读取 XLSX，请检查格式或密码保护。") from exc
 
 
-def xlsx_sheets(path: Path) -> list[Sheet]:
+def xlsx_sheets(path: Path, *, titles: set[str] | None = None, track_numbers=False) -> list[Sheet]:
     """以只读方式取值，绝不执行公式。公式单元格独立标记，以便保留或要求核对。"""
     from openpyxl import load_workbook
 
@@ -139,6 +140,8 @@ def xlsx_sheets(path: Path) -> list[Sheet]:
             if len(book.worksheets) > 100:
                 raise ValueError("工作簿超过 100 张工作表，请拆分后导入。")
             for ws in book.worksheets:
+                if titles is not None and ws.title not in titles:
+                    continue
                 sheet = Sheet(ws.title, [], hidden=ws.sheet_state != "visible")
                 # 不信任 XML 标注的 used range，避免因样式延伸到最后一列而耗尽内存。
                 ws.reset_dimensions()
@@ -157,6 +160,8 @@ def xlsx_sheets(path: Path) -> list[Sheet]:
                                     repr((sorted(dict(formula).items()), getattr(formula, "text", None)))
                                 )
                                 continue
+                        if track_numbers and cell.data_type == "n" and isinstance(cell.value, (int, float)):
+                            sheet.numbers.add((r, c))
                         if cell.data_type == "n" and isinstance(cell.value, int) and cell.value >= 0:
                             # 编号可能按 0000 显示。仅对纯零掩码还原前导零，不解释任意 Excel 格式。
                             mask = cell.number_format or ""

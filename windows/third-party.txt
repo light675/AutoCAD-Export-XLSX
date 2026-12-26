@@ -42,3 +42,6 @@ in their respective directories. The optional OpenCV FFmpeg video plugin is not 
 https://github.com/microsoft/onnxruntime
 https://github.com/opencv/opencv-python
 https://github.com/pypdfium2-team/pypdfium2
+
+客户报价 PDF 使用 ReportLab，相关条款与字符处理库许可收录在相应版本目录。
+中文字体从用户计算机的字体目录读取。发行包中不另附系统字体。

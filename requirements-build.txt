@@ -23,3 +23,5 @@ protobuf==7.37.1
 flatbuffers==26.12.11
 lxml==6.2.1
 defusedxml==0.7.1
+reportlab==4.5.1
+charset-normalizer==3.5.3

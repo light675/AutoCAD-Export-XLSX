@@ -82,7 +82,17 @@ def review_formula(group, end):
     # 通过固定组号查找，按编号、日期、图框排序后不改变关联。重复或缺失的组号一律待核。
     keys = f"'{REVIEW}'!$A$5:$A${end}"
     values = f"'{REVIEW}'!$K$5:$K${end}"
-    return f'=IFERROR(IF(COUNTIF({keys},"{group}")=1,INDEX({values},MATCH("{group}",{keys},0)),"待核"),"待核")'
+    return (
+        f'=IFERROR(IF(COUNTIF({keys},"{group}")=1,INDEX({values},MATCH("{group}",{keys},0)),"待核"),"待核")'
+    )
+
+
+def group_choice(r, end):
+    """生成与对外报价复核共用的整组处理表达式。"""
+    return (
+        f'=IF(J{r}="排除","排除",IF(AND(J{r}="计入",B{r}<>"",'
+        f'COUNTIFS($B$5:$B${end},B{r},$J$5:$J${end},"计入")=1),"计入","待核"))'
+    )
 
 
 def describe(entries):
@@ -165,10 +175,7 @@ def write_review(wb, lines, start, quote_title):
                 if line.unit == "平方"
             )
             # J 列保留用户选择。K 列只在同一对照组内未选中多个版本时才允许计入。
-            active = (
-                f'=IF(J{r}="排除","排除",IF(AND(J{r}="计入",B{r}<>"",'
-                f'COUNTIFS($B$5:$B${end},B{r},$J$5:$J${end},"计入")=1),"计入","待核"))'
-            )
+            active = group_choice(r, end)
             for c, value in enumerate(
                 (
                     group_id,

@@ -38,6 +38,8 @@ LICENSE_PACKAGES = (
     "pyinstaller-hooks-contrib",
     "lxml",
     "defusedxml",
+    "reportlab",
+    "charset-normalizer",
 )
 SCAN_PACKAGES = ("onnxruntime", "opencv-python-headless", "pypdfium2", "flatbuffers", "protobuf")
 
@@ -71,7 +73,11 @@ def collect_licenses(folder, *, include_scans=False):
             if f.parts[0].endswith(".dist-info"):
                 if not any(k in str(f).lower() for k in ("license", "licence", "copying", "notice")):
                     continue
-            elif str(f) not in {"onnxruntime/LICENSE", "onnxruntime/ThirdPartyNotices.txt"}:
+            elif str(f) not in {
+                "onnxruntime/LICENSE",
+                "onnxruntime/ThirdPartyNotices.txt",
+                "reportlab/fonts/bitstream-vera-license.txt",
+            }:
                 continue
             target = dest.joinpath(*f.parts[1:])
             target.parent.mkdir(parents=True, exist_ok=True)

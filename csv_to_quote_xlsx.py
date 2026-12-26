@@ -398,7 +398,7 @@ def write_lines(ws, lines, end, category_rows, group_actions):
         last = start + len(items) - 1
         base = MIST if idx % 2 else PAPER
         # 短组保留纵向合并，长组逐行打印编号，翻页后仍能确认所属部件。
-        merged = 1 < len(items) <= 3
+        merged = 1 < len(items) <= 3 and len(lines) <= 12
         for line in items:
             r = cursor
             cursor += 1
@@ -483,6 +483,23 @@ def write_lines(ws, lines, end, category_rows, group_actions):
         )
 
 
+def area_formula(end):
+    return f'=SUMIFS(H10:H{end},I10:I{end},"平方",M10:M{end},"计入")'
+
+
+def extras_formula(first, last):
+    return f'=IF(COUNTIF(K{first}:K{last},"待补全")>0,"待补全",SUM(K{first}:K{last}))'
+
+
+def grand_formula(end):
+    sub, fees = end + 1, end + 6
+    return (
+        f'=IF(COUNTIF(M10:M{end},"计入")+COUNTIF(M10:M{end},"待核")+COUNTIF(M10:M{end},"排除")'
+        f'<ROWS(M10:M{end}),"核对处理列",IF(COUNTIF(M10:M{end},"计入")=0,"未选明细",'
+        f'IF(COUNT(K{sub},K{fees})<2,"待补全",K{sub}+K{fees})))'
+    )
+
+
 def write_totals(ws, cfg, end):
     sub = end + 1
     first, last = sub + 1, sub + 4
@@ -494,7 +511,7 @@ def write_totals(ws, cfg, end):
         ws,
         sub,
         8,
-        f'=SUMIFS(H10:H{end},I10:I{end},"平方",M10:M{end},"计入")',
+        area_formula(end),
         formula=True,
         fmt=AREA,
         align="right",
@@ -539,7 +556,7 @@ def write_totals(ws, cfg, end):
         fees,
         11,
         12,
-        f'=IF(COUNTIF(K{first}:K{last},"待补全")>0,"待补全",SUM(K{first}:K{last}))',
+        extras_formula(first, last),
         formula=True,
         fmt=CNY,
         bg=MINT,
@@ -555,9 +572,7 @@ def write_totals(ws, cfg, end):
         grand,
         11,
         12,
-        f'=IF(COUNTIF(M10:M{end},"计入")+COUNTIF(M10:M{end},"待核")+COUNTIF(M10:M{end},"排除")'
-        f'<ROWS(M10:M{end}),"核对处理列",IF(COUNTIF(M10:M{end},"计入")=0,"未选明细",'
-        f'IF(COUNT(K{sub},K{fees})<2,"待补全",K{sub}+K{fees})))',
+        grand_formula(end),
         formula=True,
         fmt=CNY,
         bg=INK,
@@ -1211,6 +1226,9 @@ def create_workbook(source: Path, rows: list[dict], path: Path, *, tables=None, 
         write_lines(quote, lines, last, category_rows, group_actions)
         grand = write_totals(quote, cfg, last)
         write_heading(quote, cfg, logo, source, lines, last, grand)
+        from drawing.print_layout import paginate
+
+        paginate(quote, DATA_START, last)
         write_ledger(ledger, lines, source)
         write_summary(summary, lines, grand)
     if tables is not None:

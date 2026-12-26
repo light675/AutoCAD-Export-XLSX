@@ -100,7 +100,7 @@ def show_text(headers, data):
 
 
 class Results(QWidget):
-    def __init__(self, back, cabinet=None, resume=None):
+    def __init__(self, back, cabinet=None, resume=None, offer=None):
         super().__init__()
         self.finished = []
         self.current = None
@@ -110,10 +110,16 @@ class Results(QWidget):
         line.addWidget(label("核查结果", "heading"))
         line.addSpacing(6)
         self.quote_status = label("", "tag")
+        self.quote_status.setMinimumWidth(45)
+        self.quote_status.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.quote_status.setToolTip("导出时的产品小计，不含后续在 Excel 中填写的安装运输费和补项。")
         self.quote_status.hide()
         line.addWidget(self.quote_status)
         line.addStretch()
+        self.offer = button("客户报价", offer, "flat", "sheet")
+        self.offer.setEnabled(offer is not None)
+        self.offer.hide()
+        line.addWidget(self.offer)
         if resume:
             self.resume = button("继续复核", resume, "flat", "folder")
             self.resume.setToolTip("打开之前导出的扫描识别记录或复核进度")
@@ -282,6 +288,7 @@ class Results(QWidget):
         self.finished = list(finished)
         self.current = None
         self.quote_status.hide()
+        self.offer.hide()
         self.notice.setText(notice)
         self.notice.setVisible(bool(notice))
         self.panel.setVisible(bool(finished))
@@ -309,6 +316,7 @@ class Results(QWidget):
         self.success.setVisible(not failed)
         self.folder.setEnabled(not failed)
         self.book.setEnabled(not failed)
+        self.offer.setVisible(not failed and bool(result.counts.get("total")))
         self.locate.setVisible(not failed and bool(result.locator))
         self.review_scan.setVisible(not failed and bool(result.counts.get("ocr_pages")))
         self.cabinet.setVisible(not failed and bool(result.counts.get("spatial") or result.outlines))

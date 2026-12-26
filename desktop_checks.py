@@ -6,11 +6,11 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from cutlist_parser import normalize_text
 from desktop_models import Project, Result
+from drawing.billing import line_amount, units_for
 from drawing.quote_template import line_price
 from quote_data import prepare_lines
 from review_groups import collect_groups
@@ -223,12 +223,8 @@ def price_snapshot(lines, prices):
             if price is None:
                 missing += 1
             else:
-                units = Decimal(str(line.pieces))
-                if line.unit == "平方":
-                    units *= Decimal(str(line.size[0])) * Decimal(str(line.size[1])) / 1_000_000
-                elif line.unit == "米":
-                    units *= Decimal(str(line.size[0])) / 1000
-                cents = int((Decimal(str(price)) * units * 100).to_integral_value(rounding=ROUND_HALF_UP))
+                units = units_for(line.pieces, line.unit, line.size)
+                cents = int(line_amount(price, units) * 100)
                 subtotal += cents
                 amount = f"{cents // 100}.{cents % 100:02d}"
         amounts.append([line.unit, str(price) if price is not None else "", amount])

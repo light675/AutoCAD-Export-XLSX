@@ -141,6 +141,7 @@ class Window(QMainWindow):
                 ("导出设置", "settings"),
                 ("三维柜体", "cube"),
                 ("智能补名", "rename"),
+                ("客户报价", "sheet"),
             ]
         ):
             item = button(
@@ -192,11 +193,14 @@ class Window(QMainWindow):
         body.addWidget(self.details)
         body.addStretch()
         self.settings = Settings(lambda: self.show_page(0))
-        self.results = Results(lambda: self.show_page(0), self.open_cabinet, self.resume_review)
+        self.results = Results(
+            lambda: self.show_page(0), self.open_cabinet, self.resume_review, self.open_offer
+        )
         self.settings.api.changed.connect(self.network_label.setText)
         self.cabinet = None
         self.naming = None
-        for page in [work, self.results, self.settings.page, QWidget(), QWidget()]:
+        self.offers = None
+        for page in [work, self.results, self.settings.page, QWidget(), QWidget(), QWidget()]:
             self.pages.addWidget(page)
 
         foot = frame("footer")
@@ -262,11 +266,20 @@ class Window(QMainWindow):
 
             self.naming = NamePage(self)
             self.replace_page(4, self.naming)
+        if index == 5 and self.offers is None:
+            from drawing.ui.offer_page import OfferPage
+
+            self.offers = OfferPage(self)
+            self.replace_page(5, self.offers)
         self.pages.setCurrentIndex(index)
         self.nav[index].setChecked(True)
         if index == 0:
             self.active_settings.setText(self.settings.summary())
             QTimer.singleShot(0, self.update_folder)
+
+    def open_offer(self):
+        self.show_page(5)
+        self.offers.current()
 
     def resume_review(self, selected=None):
         from desktop_models import Project, Result
@@ -329,7 +342,7 @@ class Window(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "directory"):
-            compact = self.height() < 540
+            compact = self.height() < 597
             self.nav_layout.setContentsMargins(*((10, 11, 10, 8) if compact else (15, 25, 15, 20)))
             self.nav_layout.setSpacing(3 if compact else 6)
             for control in (*self.nav, self.help_button):
@@ -509,6 +522,8 @@ class Window(QMainWindow):
             self.naming.stop()
         if self.cabinet:
             self.cabinet.reader.stop()
+        if self.offers:
+            self.offers.reader.stop()
         self.settings.api.stop()
         event.accept()
 
