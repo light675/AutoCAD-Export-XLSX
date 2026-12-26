@@ -386,6 +386,11 @@ class Settings:
         scan.addWidget(
             label("每次最多 100 页。扫描明细默认待核，可在结果页对照原图修正后另存。", "note", wrap=True)
         )
+        from drawing.ui.api_card import ApiCard
+
+        api = section("本机接口 · 开发者选项", "lock")
+        self.api = ApiCard()
+        api.addWidget(self.api)
         outer.addStretch()
         self.reset()
 

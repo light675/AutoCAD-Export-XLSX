@@ -75,7 +75,9 @@ def help_dialog(owner):
         <p>切换到「智能补名」，选择待补 CSV 或 XLSX。可另选一份 DXF 或已命名表格作为参考，或用上次导出作参考。分析后勾选要采纳的行，也能双击名称手改。另存副本时只写入原本缺名的单元格。</p>
         <p>AI 辅助是可选功能。兼容 Chat Completions 接口，点击发送前可预览数据。程序只发出匿名行号、尺寸、数量和词表内的关键词。密钥仅在当前打开期间使用，AI 建议需要逐条采纳。</p>
         <h3>开源与许可</h3>
-        <p>原作者 light675 · <a href="https://github.com/light675/AutoCAD-Export-XLSX">项目主页</a> · Apache License 2.0。
+        <p><b>本机 API</b></p>
+<p>在「导出设置」最下方启动开发者接口。只接受本机程序持令牌访问。接口不会自动访问模型，退出时服务关闭。操作示例见软件包内 API 指南。</p>
+<p>原作者 light675 · <a href="https://github.com/light675/AutoCAD-Export-XLSX">项目主页</a> · Apache License 2.0。
         分发二次开发版本时须保留适用的原作者署名，详见 LICENSE 和 NOTICE。</p>
         <p>界面动态使用 Qt、PySide6 和 Shiboken（LGPL v3）。允许替换兼容版本并为调试修改而进行逆向工程。
         发行包附带第三方许可及相应源代码获取方式。</p>
@@ -160,7 +162,8 @@ class Window(QMainWindow):
         lock = label()
         lock.setPixmap(icon("lock", "#85CAB5").pixmap(16, 16))
         status.addWidget(lock)
-        status.addWidget(label("默认离线处理", "navSmall"))
+        self.network_label = label("默认离线处理", "navSmall")
+        status.addWidget(self.network_label)
         status.addStretch()
         nav.addLayout(status)
         version = layout(margin=(12, 2, 0, 4))
@@ -190,6 +193,7 @@ class Window(QMainWindow):
         body.addStretch()
         self.settings = Settings(lambda: self.show_page(0))
         self.results = Results(lambda: self.show_page(0), self.open_cabinet)
+        self.settings.api.changed.connect(self.network_label.setText)
         self.cabinet = None
         self.naming = None
         for page in [work, self.results, self.settings.page, QWidget(), QWidget()]:
@@ -445,16 +449,17 @@ class Window(QMainWindow):
             self.jobs.cancel()
 
     def closeEvent(self, event):
-        if self.naming:
-            self.naming.stop()
-        if self.cabinet:
-            self.cabinet.reader.stop()
         if self.jobs.active:
             self.cancel()
         if self.jobs.active:
             event.ignore()
-        else:
-            event.accept()
+            return
+        if self.naming:
+            self.naming.stop()
+        if self.cabinet:
+            self.cabinet.reader.stop()
+        self.settings.api.stop()
+        event.accept()
 
 
 def make_app(argv=None):
@@ -535,6 +540,10 @@ def self_test(app, args):
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--serve"]:
+        from drawing.api.__main__ import serve
+
+        return serve(args[1:])
     app = make_app()
     if args[:1] == ["--self-test"]:
         return self_test(app, args[1:])

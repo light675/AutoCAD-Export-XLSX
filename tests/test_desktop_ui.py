@@ -50,6 +50,27 @@ class WindowTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(list(self.output.glob(".cad-work-*")))
 
+    def test_api_starts_only_when_requested_and_closes_with_window(self):
+        from PySide6.QtWidgets import QLineEdit
+
+        self.w.show_page(2)
+        card = self.w.settings.api
+        self.assertIsNone(card.service)
+        card.port.setText("0")
+        card.power.click()
+        first = card.service
+        self.assertTrue(first.running)
+        self.assertEqual(card.key.echoMode(), QLineEdit.Password)
+        self.assertIn(str(first.port), self.w.network_label.text())
+        card.power.click()
+        self.assertFalse(first.running)
+        self.assertEqual(card.key.text(), "")
+        card.power.click()
+        second = card.service
+        self.assertNotEqual(first.token, second.token)
+        self.w.close()
+        self.assertFalse(second.running)
+
     def test_names_preview_selection_and_override(self):
         from desktop_app import Qt
         from drawing.naming.provider import Config

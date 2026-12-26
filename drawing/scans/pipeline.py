@@ -187,9 +187,13 @@ def analyze_scan(
             "扫描件需逐行确认",
             f"扫描得到 {len(tables.latest)} 行候选，默认均不计入金额。请对照扫描件后再决定是否计入。",
         )
-    if preview_dir:
-        meta = {"version": 1, "pages": tables.ocr_pages, "lines": tables.ocr_lines, "items": tables.latest}
-        (preview_dir / "review.json").write_text(
-            json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+    if stage:
+        save_review(tables, stage)
     return tables
+
+
+def save_review(tables, stage):
+    preview_dir = stage / "扫描复核"
+    preview_dir.mkdir(exist_ok=True, parents=True)
+    meta = {"version": 1, "pages": tables.ocr_pages, "lines": tables.ocr_lines, "items": tables.latest}
+    (preview_dir / "review.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
