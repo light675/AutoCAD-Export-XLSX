@@ -20,11 +20,12 @@ from desktop_models import VERSION
 from drawing.dwg import _fingerprint
 
 from . import native
+from .assembly_reference import design_check, require_design
 from .books import Report, dxf_sample
 from .cad import create_dxf
 from .evidence import audit_id, checked_feedback
 from .form import load_form, save_form, save_json
-from .inspection import compare, inspect_pair, read_formulas
+from .inspection import inspect_pair, read_formulas
 from .plan import Plan, plan_house
 from .proof import proof
 
@@ -141,13 +142,8 @@ def _reviewer(name):
     return name.strip()
 
 
-def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None):
-    if confirmed is not True:
-        raise ValueError("请先由使用者核对并明确认可试画。")
-    name = _reviewer(reviewer)
-    code = re.sub(r"[ -]", "", code) if isinstance(code, str) else ""
-    if not re.fullmatch("[0-9]{8}", code):
-        raise ValueError("请使用校样末页的 8 位确认码。")
+def sample_record(plan, folder):
+    """读取当前版本记录，只有 _validated 会验证确认人和校样码。"""
     folder = Path(folder)
     if folder.is_symlink() or folder.is_junction():
         raise ValueError("请选择原始试画目录。")
@@ -163,6 +159,34 @@ def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None):
         raise ValueError("试画版本已变化，请重新试画。")
     if payload.get("brief_id") != plan.brief.digest:
         raise ValueError("需求书已经变化，请用当前尺寸重新试画。")
+    return payload
+
+
+def verify_sample_files(plan, folder, payload):
+    files = payload.get("files")
+    if (
+        not isinstance(files, dict)
+        or files.keys() - SAMPLE_NAMES
+        or not {SAMPLE_PDF, SAMPLE_DXF, BRIEF, "需求书.docx"} <= files.keys()
+        or not isinstance(payload.get("owner"), str)
+        or payload.get("owner") not in {u.key for u in plan.units}
+    ):
+        raise ValueError("试画记录不完整，请重新试画。")
+    for filename, digest in files.items():
+        if _stamp(folder / filename) != digest:
+            raise ValueError(f"试画文件 {filename} 已变化，原确认失效，请重新试画。")
+
+
+def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None):
+    if confirmed is not True:
+        raise ValueError("请先由使用者核对并明确认可试画。")
+    name = _reviewer(reviewer)
+    code = re.sub(r"[ -]", "", code) if isinstance(code, str) else ""
+    if not re.fullmatch("[0-9]{8}", code):
+        raise ValueError("请使用校样末页的 8 位确认码。")
+    folder = Path(folder)
+    file = folder / RECEIPT
+    payload = sample_record(plan, folder)
     check = payload.pop("check", None)
     if (
         not isinstance(check, str)
@@ -180,17 +204,7 @@ def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None):
             raise ValueError("无法核对原始需求书。请恢复文件或重新试画。") from exc
         if not current.brief.ready or current.brief.digest != plan.brief.digest:
             raise ValueError("原始需求书在试画后发生变化，请按最新内容重新试画。")
-    files = payload.get("files")
-    if (
-        not isinstance(files, dict)
-        or files.keys() - SAMPLE_NAMES
-        or not {SAMPLE_PDF, SAMPLE_DXF, BRIEF, "需求书.docx"} <= files.keys()
-        or payload.get("owner") not in {u.key for u in plan.units}
-    ):
-        raise ValueError("试画记录不完整，请重新试画。")
-    for filename, digest in files.items():
-        if _stamp(folder / filename) != digest:
-            raise ValueError(f"试画文件 {filename} 已变化，原确认失效，请重新试画。")
+    verify_sample_files(plan, folder, payload)
     return {
         "reviewer": name,
         "sample_id": payload["sample_id"],
@@ -215,9 +229,7 @@ def _make(plan: Plan, root: Path, progress, *, partial, with_dwg, reviewer=""):
     dxf = create_dxf(plan, root / (SAMPLE_DXF if partial else DRAWING_DXF), sample=partial)
     progress("用 DXF 下料解析器独立回读")
     left = read_formulas(dxf)
-    check = compare(plan.expected(), left)
-    if not check.matches:
-        raise ValueError("DXF 回读未通过。" + ("、".join(check.errors[:3]) or "请检查板件尺寸与编号。"))
+    require_design(plan, left)
     if not with_dwg:
         dxf_sample(root / "试画清单.xlsx", plan, left)
         return None
@@ -227,7 +239,7 @@ def _make(plan: Plan, root: Path, progress, *, partial, with_dwg, reviewer=""):
     audit = inspect_pair(dxf, dwg)
     if partial and not audit.matches:
         raise ValueError("试画的两路数据不一致。请核对 AutoCAD 版本、轮廓和文字。")
-    if not compare(plan.expected(), audit.formulas).matches:
+    if not design_check(plan, audit.formulas).matches:
         raise ValueError("生成过程中下料数据已变化，请检查出图目录。")
     progress("写入两路表格与交叉核验报告")
     Report(audit, plan, sample=partial, reviewer=reviewer).save(root)
@@ -350,7 +362,7 @@ def _context(folder, audit):
         plan = plan_house(load_form(brief))
         if not plan.brief.ready or record.get("brief_id") != plan.brief.digest:
             return None
-        if not compare(plan.expected(), audit.formulas).matches:
+        if not design_check(plan, audit.formulas).matches:
             return None
         return plan, _reviewer(record["reviewer"]) if "reviewer" in record else ""
     except (OSError, ValueError, RecursionError):

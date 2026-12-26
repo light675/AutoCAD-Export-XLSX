@@ -93,6 +93,49 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(len(page.editor.payload()["cabinets"]), 2)
         self.assertTrue(plan_house(page.editor.payload()).brief.ready)
 
+    def test_trial_can_rotate_without_approving_and_cannot_follow_a_new_selection(self):
+        from unittest.mock import patch
+
+        from drawing.millwork.fields import example
+        from drawing.millwork.plan import plan_house
+        from drawing.millwork.sample_preview import load_sample
+        from drawing.millwork.workflow import make_sample
+        from drawing.ui.sample_view import SampleDialog
+        from drawing.ui.save_job import SaveJob
+
+        self.w.show_page(7)
+        page = self.w.wood
+        data = example()
+        plan = plan_house(data)
+        page.display_plan(plan)
+        sample = make_sample(data, self.root, "C01", with_dwg=False)
+        view = load_sample(plan, sample.folder)
+        with patch.object(SaveJob, "run", return_value=view):
+            page.show_sample(sample.folder)
+        self.assertTrue(page.look.isVisible())
+        self.assertTrue(page.sample_sheet.isHidden())
+        self.assertEqual(page.component.currentData(), "C01")
+        dialog = SampleDialog(page, view)
+        dialog.angle.setValue(70)
+        self.assertEqual(dialog.canvas.swing, 70)
+        self.assertIsNotNone(dialog.canvas.moving_door)
+        self.assertEqual(len({dialog.list.item(i).text() for i in range(dialog.list.count())}), 16)
+        dialog.choose(next(b.panel.code for b in view.boards if b.piece.code == "G0009"))
+        self.assertFalse(dialog.warning.isHidden())
+        self.assertIsNone(dialog.canvas.moving_door)
+        dialog.spread.setValue(25)
+        self.assertEqual(dialog.canvas.spread, 0.25)
+        dialog.home()
+        self.assertEqual(dialog.canvas.swing, 0)
+        dialog.close()
+        self.assertFalse(page.accept.isChecked())
+        self.assertFalse(page.next.isEnabled())
+        page.jump(1)
+        page.component.setCurrentIndex(page.component.findData("T01"))
+        self.assertFalse(page.steps[2].isEnabled())
+        self.assertIsNone(page.sample_view)
+        self.assertIsNone(page.sample_dir)
+
     def test_imported_form_is_tracked_until_intentional_edits(self):
         from drawing.millwork.fields import example
         from drawing.millwork.form import save_json

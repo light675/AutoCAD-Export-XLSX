@@ -96,16 +96,15 @@ def _trial(path):
 
 def _solids(path: Path, model: Assembly):
     import ezdxf
-    from ezdxf.acis import api
-    from ezdxf.render import forms
+
+    from drawing.cabinet.acis_writer import write_box
 
     doc = ezdxf.new("R2018", units=4)
     for i, part in enumerate(model.panels):
         layer = f"{part.code} {part.name}"
         doc.layers.add(layer, color=(i % 6) + 1)
-        mesh = forms.cube().scale(*part.size).translate(*part.center)
         entity = doc.modelspace().add_3dsolid(dxfattribs={"layer": layer})
-        api.export_dxf(entity, [api.body_from_mesh(mesh)])
+        write_box(entity, part.center, part.size)
     doc.saveas(path)
 
 

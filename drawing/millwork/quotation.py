@@ -14,9 +14,10 @@ from drawing.pipeline import ExportFolder, Parsed, write
 from quote_data import WOOD_GROUPS
 
 from .archive import reopen_delivery
+from .assembly_reference import require_design
 from .evidence import Review, validate_review
 from .fields import INDEX
-from .inspection import Audit, compare, read_formulas
+from .inspection import Audit, read_formulas
 from .plan import Plan, fmt
 from .workflow import DRAWING_DWG, DRAWING_DXF, Job, _stamp
 
@@ -198,8 +199,7 @@ def quote_delivery(
     progress("重新读取 DXF 板件，核对构件和复核意见")
     source = folder / DRAWING_DXF
     reading = read_formulas(source)
-    if not compare(plan.expected(), reading).matches:
-        raise ValueError("DXF 下料公式与出图需求不一致，请重新核验。")
+    require_design(plan, reading)
     tables = _tables(plan, job, reading, rates, feedback, measurement)
     stage = ExportFolder(Path(output))
     try:

@@ -88,6 +88,47 @@ class Approval(Folder):
             raise AssertionError("校样确认码格式异常。")
         path.write_bytes(b"synthetic proof for testing")
 
+    def test_preview_scoped_to_verified_files(self):
+        from drawing.millwork.sample_preview import load_sample
+
+        sample = self._sample()
+        plan = workflow.plan_house(example())
+        view = load_sample(plan, sample)
+        self.assertTrue(view.measured)
+        self.assertFalse(view.report_id)
+        self.assertEqual(len(view.boards), 16)
+        self.assertEqual(len({b.panel.code for b in view.boards}), 16)
+        self.assertEqual({b.piece.owner for b in view.boards}, {"C01"})
+        self.assertCountEqual([b.position for b in view.boards], view.unit.positions)
+        for board in view.boards:
+            self.assertEqual(board.panel.hinge, board.position.hinge)
+            self.assertEqual(board.piece.code, board.position.code)
+        (sample / workflow.SAMPLE_DXF).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            load_sample(plan, sample)
+
+    def test_non_cabinet_and_single_module_preview(self):
+        from drawing.millwork.sample_preview import load_sample
+
+        for key, section, n in (("H01", "cladding", 4), ("T01", "casings", 4)):
+            data = example()
+            data["cabinets"] = []
+            data["casings" if section == "cladding" else "cladding"] = []
+            data[section] = data[section][:1]
+            with patch.object(
+                workflow, "proof", side_effect=lambda scope, path, **kw: path.write_bytes(b"proof")
+            ):
+                job = workflow.make_sample(data, self.out, key, with_dwg=False)
+            plan = workflow.plan_house(data)
+            view = load_sample(plan, job.folder)
+            self.assertFalse(view.measured)
+            self.assertLess(view.scope.count, plan.count)
+            self.assertLessEqual(len(view.boards), n)
+            for board in view.boards:
+                self.assertEqual(
+                    board.panel.size, (board.position.box.w, board.position.depth, board.position.box.h)
+                )
+
     def test_fails_before_invoking_native(self):
         sample = self._sample()
         with patch.object(workflow.native, "ready", return_value=False) as ready:

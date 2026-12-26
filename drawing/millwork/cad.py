@@ -114,16 +114,14 @@ class Sheet:
 
 def _solid(sheet, position, unit, x, y):
     """3D 实体与二维下料摊开图分开，保留柜号、用途与铰链，尺寸由实体本身决定。"""
-    from ezdxf.acis import api
-    from ezdxf.render import forms
+    from drawing.cabinet.acis_writer import write_box
 
     b = position.box.move(x - unit.box.x, -unit.box.z)
     center = (b.center[0], y + position.offset + position.depth / 2, b.center[1])
-    mesh = forms.cube().scale(b.w, position.depth, b.h).translate(*center)
     ent = sheet.m.add_3dsolid(
         dxfattribs={"layer": "AX-3D", "color": PENS["DOOR" if position.kind == "door" else "BODY"][0]}
     )
-    api.export_dxf(ent, [api.body_from_mesh(mesh)])
+    write_box(ent, center, (b.w, position.depth, b.h))
     ent.set_xdata(
         APP, [(1000, s) for s in ("ASSEMBLY", unit.key, position.code, position.kind, position.hinge or "-")]
     )

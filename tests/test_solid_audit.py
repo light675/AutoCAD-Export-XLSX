@@ -41,6 +41,44 @@ class Solids(unittest.TestCase):
         result.dwg_id = "2" * 64
         return result
 
+    def test_cad_agreement_cannot_hide_rounding_or_a_wrong_hinge(self):
+        from drawing.millwork.assembly_reference import design_check, require_design
+
+        report = require_design(self.plan, self.formulas)
+        self.assertEqual(len(report.formulas.model.solids), 32)
+        six = [p for p in self.all if p.role == "door" and p.center[0] > 10000]
+        self.assertEqual(len(six), 6)
+        self.assertAlmostEqual(six[1].center[0] - six[0].center[0], 449 + 2 / 3, places=5)
+        for damage in (
+            replace(six[0], center=(round(six[0].center[0], 1), *six[0].center[1:])),
+            replace(six[0], hinge="right" if six[0].hinge == "left" else "left"),
+        ):
+            bad = replace(
+                self.formulas,
+                model=replace(self.formulas.model, solids=[damage if p == six[0] else p for p in self.all]),
+            )
+            self.assertTrue(compare(bad, bad).matches)
+            check = design_check(self.plan, bad)
+            self.assertFalse(check.matches)
+            self.assertEqual([r.code for r in check.differences], [six[0].code])
+            with self.assertRaisesRegex(ValueError, six[0].code):
+                require_design(self.plan, bad)
+        with self.assertRaisesRegex(ValueError, "三维装配"):
+            require_design(self.plan, replace(self.formulas, model=None))
+
+    def test_drawing_sheet_offset_is_separate_from_assembly(self):
+        from drawing.millwork.assembly_reference import design_check
+
+        def moved(dz):
+            objects = [
+                replace(p, center=(p.center[0] + 86200, p.center[1] - 4600, p.center[2] + dz))
+                for p in self.all
+            ]
+            return replace(self.formulas, model=replace(self.formulas.model, solids=objects))
+
+        self.assertTrue(design_check(self.plan, moved(0)).matches)
+        self.assertFalse(design_check(self.plan, moved(0.1)).matches)
+
     def test_baseline_tolerance_and_membership(self):
         self.assertEqual(len(self.all), 32)
         self.assertEqual(len(self.formulas.model.owners), 16)

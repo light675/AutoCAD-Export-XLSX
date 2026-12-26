@@ -29,6 +29,7 @@ from drawing.millwork.fields import example, template
 from drawing.millwork.form import WORD_TEMPLATE, load_form, save_form, save_json
 from drawing.millwork.native import ready
 from drawing.millwork.plan import plan_house
+from drawing.millwork.sample_preview import CHECKS, load_sample
 from drawing.millwork.workflow import BRIEF, RECEIPT, SAMPLE_PDF, deliver, make_sample, review_pair
 
 from .offer_preview import Preview
@@ -50,6 +51,7 @@ class WoodPage(QWidget):
         self.owner = owner
         self.setObjectName("page")
         self.sample_dir = None
+        self.sample_view = None
         self.source_form = None
         self.product = None
         self.latest_check = None
@@ -158,6 +160,10 @@ class WoodPage(QWidget):
         line.addWidget(self.accept)
         self.browse_sample = button("试画文件", lambda: self.browse(self.sample_dir), "flat", "folder")
         line.addStretch()
+        self.look = button("三维试画", self.show_3d, "flat", "compare")
+        self.sample_sheet = button("核验表", self.show_sample_book, "flat", "sheet")
+        line.addWidget(self.look)
+        line.addWidget(self.sample_sheet)
         line.addWidget(self.browse_sample)
         box.addLayout(line)
         line = layout()
@@ -275,6 +281,7 @@ class WoodPage(QWidget):
         self.ai_review.reset()
         self.latest_check = None
         self.plan = self.product = self.sample_dir = self.source_form = None
+        self.sample_view = None
         self.preview.clear()
         self.final_view.clear()
         self._clear_confirmation()
@@ -434,7 +441,13 @@ class WoodPage(QWidget):
 
     def selection(self):
         if self.plan:
-            self.sketch.display(self.plan, self.component.currentData())
+            current = self.component.currentData()
+            self.sketch.display(self.plan, current)
+            if self.sample_view and self.sample_view.unit.key != current:
+                self.sample_dir = self.sample_view = None
+                self.steps[2].setEnabled(False)
+                self.preview.clear()
+                self._clear_confirmation()
 
     def revise(self, item):
         if item is not None:
@@ -455,19 +468,40 @@ class WoodPage(QWidget):
             self.show_sample(job.folder)
 
     def show_sample(self, folder):
+        self._clear_confirmation()
+        view = SaveJob(self, load_sample, self.plan, folder, caption="回读试画板件、核对需求和校样…").run()
+        if not view:
+            return
         try:
-            self._clear_confirmation()
-            src = folder / SAMPLE_PDF
-            if src.stat().st_size > 32 * 1024 * 1024:
-                raise ValueError("试画校样文件过大。")
-            self.preview.set_pdf(src.read_bytes())
+            self.component.setCurrentIndex(self.component.findData(view.unit.key))
+            self.preview.clear()
+            self.preview.set_pdf(view.pdf)
         except Exception as exc:
+            self.sample_view = self.sample_dir = None
+            self.steps[2].setEnabled(False)
             QMessageBox.warning(self, "校样无法预览", str(exc))
             return
         self.ai_review.reset()
         self.sample_dir = folder
+        self.sample_view = view
+        self.sample_sheet.setVisible(bool(view.report_id))
         self.product = None
         self.jump(2)
+
+    def show_3d(self):
+        from .sample_view import SampleDialog
+
+        if self.sample_view:
+            dialog = SampleDialog(self, self.sample_view)
+            dialog.exec()
+            dialog.deleteLater()
+
+    def show_sample_book(self):
+        from .check_book import show_book
+
+        view = self.sample_view
+        if view and view.report_id:
+            show_book(self, self.sample_dir / CHECKS, view.scope, view.report_id)
 
     def resume(self):
         name = QFileDialog.getExistingDirectory(

@@ -249,6 +249,7 @@ def millwork_test(samples, root, window, app):
     from .ui.interview import Interview
     from .ui.mcp_setup import Connection
     from .ui.paired_solids import SolidDialog
+    from .ui.sample_view import SampleDialog
     from .ui.wood_questions import QuestionsDialog
     from .ui.wood_quote import EstimateDialog
 
@@ -263,6 +264,16 @@ def millwork_test(samples, root, window, app):
     page.restore(job.folder)
     app.processEvents()
     require(page.stack.currentIndex() == 2 and not page.next.isEnabled(), "试画未停在确认页")
+    sample = SampleDialog(page, page.sample_view)
+    try:
+        sample.angle.setValue(42)
+        require(
+            sample.list.count() == 16 and sample.canvas.swing == 42 and bool(sample.canvas.moving_door),
+            "试画开门或板件定位异常",
+        )
+        require(not page.next.isEnabled() and not page.accept.isChecked(), "三维预览不能代替人工确认")
+    finally:
+        sample.close()
     notes = local_notes((samples / examples.NOTES).read_text(encoding="utf-8-sig"))
     require(plan_house(notes.draft()).brief.ready, "离线沟通整理缺少字段")
     draft = Interview(page, page.model_config)
