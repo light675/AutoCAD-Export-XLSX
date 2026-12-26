@@ -52,6 +52,7 @@ class WoodPage(QWidget):
         self.sample_dir = None
         self.source_form = None
         self.product = None
+        self.latest_check = None
         self.plan = None
         self.model_config = Config.environment()
         self.dirty = False
@@ -72,6 +73,7 @@ class WoodPage(QWidget):
         more.addAction("从试画目录继续", self.resume)
         more.addAction("打开成品继续复核", self.reopen)
         more.addAction("复核已有 DXF 与 DWG", self.recheck)
+        more.addAction("打开已有交叉核验表", self.choose_report)
         more.addAction("更改输出目录", self.choose_output)
         more.addAction("AI 对话与 MCP 接入", self.ai_setup)
         self.tools.setMenu(more)
@@ -179,8 +181,10 @@ class WoodPage(QWidget):
         row.addWidget(self.final_info, 1)
         self.ai_review = ReviewActions(self)
         row.addWidget(self.ai_review.control)
-        row.addWidget(button("复测图纸", self.recheck, "flat", "compare"))
-        row.addWidget(button("查看核验表", self.open_report, "", "sheet"))
+        self.remeasure = button("复测图纸", self.measure_current, "flat", "compare")
+        row.addWidget(self.remeasure)
+        self.checks = button("查看核验表", self.open_report, "", "sheet")
+        row.addWidget(self.checks)
         box.addLayout(row)
         return main
 
@@ -198,11 +202,22 @@ class WoodPage(QWidget):
         if path is None or not path.exists() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
             QMessageBox.information(self, "未能打开", "请确认文件仍在原位置并且已安装关联软件。")
 
+    def choose_report(self):
+        from .check_book import show_book
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择 03 交叉核验工作簿", _folder(self.owner.output), "交叉核验表 (*.xlsx)"
+        )
+        if path:
+            show_book(self, Path(path))
+
     def open_report(self):
-        if self.ai_review.product:
-            self.browse(self.ai_review.product.folder / "03_交叉核验与AI复核.xlsx")
-        else:
-            self.browse(self.product.folder / "03_交叉核验.xlsx")
+        from .check_book import show_book
+
+        job = self.ai_review.product or (self.latest_check[0] if self.latest_check else self.product)
+        name = "03_交叉核验与AI复核.xlsx" if self.ai_review.product else "03_交叉核验.xlsx"
+        attached = self.plan if self.plan and job.brief_id == self.plan.brief.digest else None
+        show_book(self, job.folder / name, attached, job.report_id)
 
     def interview(self):
         from .interview import Interview
@@ -239,6 +254,7 @@ class WoodPage(QWidget):
     def invalidate(self):
         self.dirty = True
         self.ai_review.reset()
+        self.latest_check = None
         self.plan = self.product = self.sample_dir = self.source_form = None
         self.preview.clear()
         self.final_view.clear()
@@ -514,6 +530,7 @@ class WoodPage(QWidget):
         self._clear_confirmation()
         self.ai_review.reset()
         self.product = result
+        self.latest_check = None
         self.report.setText(f"{result.phase}    /    {result.count} 件板件")
         q = result.verification
         self.final_info.setText(
@@ -530,6 +547,35 @@ class WoodPage(QWidget):
         from .wood_quote import to_offer
 
         to_offer(self)
+
+    def measure_current(self):
+        """只测当前成品，避免在文件对话框误选其他版本。外部副本仍从更多菜单进入。"""
+        from dataclasses import asdict
+
+        from drawing.millwork.archive import remeasure_delivery
+
+        if not self.product:
+            return
+        previous = self.ai_review.last_review
+        operation = partial(
+            remeasure_delivery,
+            self.product,
+            self.owner.output,
+            review=asdict(previous[1]) if previous else None,
+        )
+        checked = SaveJob(self, operation, caption="重开本套 DWG，复测轮廓、实体与标注…").run()
+        if checked:
+            result, audit = checked
+            self.latest_check = checked
+            if previous:
+                self.ai_review.show_review(result, audit, previous[1])
+            else:
+                q = result.verification
+                self.report.setText(f"已复测    /    {q['DXF件数']} 件 DXF    /    {q['DWG件数']} 件 DWG")
+                self.final_info.setText(
+                    f"板件差异 {q['差异']} 条    无法核验 {q['无法核验']} 处    图面差异 {q['图面差异']} 处"
+                )
+            self.open_report()
 
     def recheck(self):
         directory = self.product.folder if self.product else self.owner.output

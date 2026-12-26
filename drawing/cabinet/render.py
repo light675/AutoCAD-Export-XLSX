@@ -122,11 +122,13 @@ def render(
     swing: float = 0,
     moving_door: str | None = None,
     grid: bool = True,
+    fit_panels: list[Panel] | None = None,
 ) -> View:
     if not panels or not (0 < width <= 4000 and 0 < height <= 4000):
         raise ValueError("三维预览需要板件和有效的画面尺寸。")
     marks = marks or {}
-    lo, hi = extrema(v for p in panels for v in (p.bounds.low, p.bounds.high))
+    # 双图对比时固定同一世界坐标范围，避免分别居中后看不见整柜错位或漏件。
+    lo, hi = extrema(v for p in (fit_panels or panels) for v in (p.bounds.low, p.bounds.high))
     center = mul(add(lo, hi), 0.5)
     span = max(sub(hi, lo))
     right, up, view = camera.axes
@@ -142,7 +144,7 @@ def render(
         if spread:
             panel = replace(panel, center=add(panel.center, mul(sub(panel.center, center), spread)))
         visible.append((i, panel))
-    fallback = visible or list(enumerate(panels))
+    fallback = list(enumerate(fit_panels)) if fit_panels else visible or list(enumerate(panels))
     x_values = []
     y_values = []
     for _, panel in fallback:

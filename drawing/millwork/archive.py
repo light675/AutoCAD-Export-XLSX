@@ -44,5 +44,24 @@ def reopen_delivery(folder: Path):
     ):
         raise ValueError("出图记录缺少原始核验结果。")
     return plan, Job(
-        folder, "已恢复成品，以下为出图时结果", required, "", plan.brief.digest, plan.count, summary
+        folder,
+        "已恢复成品，以下为出图时结果",
+        required,
+        "",
+        plan.brief.digest,
+        plan.count,
+        summary,
+        signatures["03_交叉核验.xlsx"],
+    )
+
+
+def remeasure_delivery(job: Job, output: Path, *, review=None):
+    from .workflow import measure_and_save
+
+    folder = job.folder
+    _, current = reopen_delivery(folder)
+    if current.brief_id != job.brief_id:
+        raise ValueError("出图目录与当前需求不符，请重新打开对应成品。")
+    return measure_and_save(
+        folder / DRAWING_DXF, folder / DRAWING_DWG, output, review=review, include_project=True
     )

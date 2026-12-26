@@ -160,6 +160,15 @@ class ReviewActions:
         result = SaveJob(w, operation, caption="核对复核板号和图纸版本，写入独立报告…").run()
         if not result:
             return
+        self.show_review(result, audit, opinion)
+        QMessageBox.information(
+            w,
+            "复核表已另存",
+            f"{result.folder}\n\n结果未覆盖原核验表。请检查程序差异、未覆盖项和模型给出的具体理由。",
+        )
+
+    def show_review(self, result, audit, opinion):
+        w = self.page
         self.product = result
         self.last_review = (audit, opinion)
         self.latest.setEnabled(True)
@@ -170,9 +179,4 @@ class ReviewActions:
         )
         w.final_info.setText(
             f"AI 意见 {q['AI意见']} 条    无法核验 {q['无法核验']} 处    图面差异 {q['图面差异']} 处"
-        )
-        QMessageBox.information(
-            w,
-            "复核表已另存",
-            f"{result.folder}\n\n结果未覆盖原核验表。请检查程序差异、未覆盖项和模型给出的具体理由。",
         )

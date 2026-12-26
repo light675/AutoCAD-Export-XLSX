@@ -21,10 +21,12 @@ class WallSketch(QWidget):
         self.setMinimumSize(140, 116)
         self.setAccessibleName("待试画构件在墙面的位置")
 
-    def display(self, plan, key):
+    def display(self, plan, key, code=None):
         unit = next((u for u in plan.units if u.key == key), None)
         self.view = overview(plan, plan.walls[unit.wall]) if unit else None
-        self.selected = unit.box if unit else None
+        self.selected = (
+            [p.box for p in unit.positions if p.code == code] if code and unit else [unit.box] if unit else []
+        )
         self.update()
 
     def paintEvent(self, _):
@@ -58,7 +60,8 @@ class WallSketch(QWidget):
                 p.drawLine(point(*a), point(*b))
         p.setPen(QPen(QColor("#007B61"), 2.1))
         p.setBrush(QColor(0, 147, 114, 23))
-        p.drawRect(frame(self.selected))
+        for selected in self.selected:
+            p.drawRect(frame(selected))
         p.setPen(QColor("#173F3D"))
         f = QFont(self.font())
         f.setPixelSize(13)

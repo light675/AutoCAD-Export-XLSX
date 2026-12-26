@@ -80,3 +80,5 @@ local-config.json
 *.docm
 图纸出表成果/
 *.json.tmp
+!docs/wood-checks.png
+!docs/wood-3d.png

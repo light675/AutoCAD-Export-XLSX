@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -202,13 +203,18 @@ def compare_test(samples, root, window, app):
 
 
 def millwork_test(samples, root, window, app):
+    from .millwork.books import Report, _book, _mark
     from .millwork.form import load_form
-    from .millwork.inspection import read_formulas
+    from .millwork.inspection import compare, read_formulas
     from .millwork.interview import local_notes
+    from .millwork.paired_solids import compare_solids
     from .millwork.plan import plan_house
+    from .millwork.results import read_checks
     from .millwork.workflow import SAMPLE_DXF, SAMPLE_PDF, make_sample
+    from .ui.check_book import CheckDialog
     from .ui.interview import Interview
     from .ui.mcp_setup import Connection
+    from .ui.paired_solids import SolidDialog
     from .ui.wood_quote import EstimateDialog
 
     # 便携包自检不需要 AutoCAD、网络或客户图纸，也不代替操作者确认试画。
@@ -231,6 +237,23 @@ def millwork_test(samples, root, window, app):
     connection = Connection(page, root)
     require("--workspace" in connection.code.toPlainText(), "MCP 配置缺少工作区")
     connection.close()
+    # 临时自检夹具用同一试画的两份记录，单测回读与对照界面，不代表 DWG 实测。
+    with tempfile.TemporaryDirectory(dir=root) as folder:
+        report = Report(compare(read, read), sample=True)
+        workbook = _book()
+        report.comparison(workbook)
+        for side in (False, True):
+            report.assembly(workbook, read, dwg=side)
+        file = Path(folder) / "自检夹具.xlsx"
+        _mark(workbook, file)
+        book = read_checks(file)
+        compare_ui = CheckDialog(page, book)
+        parts = compare_solids(book)
+        require(len(parts) == 16 and not any(p.differences for p in parts), "三维对照数据不符")
+        viewer = SolidDialog(compare_ui, parts)
+        require(viewer.pick.count() == 16 and not viewer.only.isEnabled(), "装配对照界面数据不符")
+        viewer.close()
+        compare_ui.close()
     # 仅检查计价弹窗可加载，不构造确认，也不对局部试画生成报价。
     page.product = job
     dialog = EstimateDialog(page)

@@ -66,7 +66,8 @@ class EstimateDialog(QDialog):
         box.addLayout(table)
         box.addWidget(label("米按板件长度计价，平方按长 × 宽计价。填 0 表示免费。", "detail", wrap=True))
         feedback = page.ai_review.last_review
-        if not verified(plan, job, feedback[0] if feedback else None):
+        fresh = feedback or (page.latest_check and (page.latest_check[1], None))
+        if not verified(plan, job, fresh[0] if fresh else None):
             status = "双路核验不完整或有差异，全部列为待核。"
         elif feedback:
             status = "超原板和 AI 有异议的板件先待核，暂不计入总价。"
@@ -104,6 +105,7 @@ def to_offer(page):
     dialog.deleteLater()
     if not accepted:
         return
+    measurement = page.latest_check[1] if page.latest_check and not page.ai_review.last_review else None
     task = partial(
         quote_delivery,
         page.product.folder,
@@ -111,6 +113,7 @@ def to_offer(page):
         rates=dialog.rates,
         brief_id=page.product.brief_id,
         feedback=page.ai_review.last_review,
+        measurement=measurement,
     )
     estimate = SaveJob(page, task, caption="核实成品与报价范围…", steps=True).run()
     if estimate:

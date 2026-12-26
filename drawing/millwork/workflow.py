@@ -58,6 +58,7 @@ class Job:
     brief_id: str
     count: int
     verification: dict | None = None
+    report_id: str = ""
 
     def summary(self):
         return {**asdict(self), "folder": self.folder.name}
@@ -65,6 +66,7 @@ class Job:
 
 def _job(folder, phase, plan, owner="", audit=None):
     files = tuple(sorted(f.name for f in folder.iterdir()))
+    report = next((f for f in files if f.startswith("03_交叉核验") and f.endswith(".xlsx")), "")
     return Job(
         folder,
         phase,
@@ -73,6 +75,7 @@ def _job(folder, phase, plan, owner="", audit=None):
         plan.brief.digest if plan else "",
         plan.count if plan else 0,
         audit.summary() if audit else None,
+        _stamp(folder / report) if report else "",
     )
 
 
@@ -356,6 +359,12 @@ def _context(folder, audit):
 
 def review_pair(dxf, dwg, output, *, review=None, include_project=False):
     """可对人工另存后的一对文件重新核验，错误和差异仍作为真实输出保留。"""
+    job, _ = measure_and_save(dxf, dwg, output, review=review, include_project=include_project)
+    return job
+
+
+def measure_and_save(dxf, dwg, output, *, review=None, include_project=False):
+    """保留与新表完全同一轮的实测，用于本次会话的报价核验。"""
     audit = inspect_pair(Path(dxf), Path(dwg))
     opinion = checked_feedback(audit, review) if review is not None else None
     plan, reviewer = None, ""
@@ -371,4 +380,4 @@ def review_pair(dxf, dwg, output, *, review=None, include_project=False):
     job = _job(dest, "已记录 AI 意见" if opinion else "已重新测量", plan, audit=audit)
     if opinion:
         job.verification.update(opinion.summary(audit))
-    return job
+    return job, audit

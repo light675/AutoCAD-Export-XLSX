@@ -17,6 +17,7 @@ from drawing.cabinet.render import Camera, View, render
 
 class Canvas(QWidget):
     picked = Signal(str)
+    cameraChanged = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -28,6 +29,7 @@ class Canvas(QWidget):
         self.view: View | None = None
         self.image = QImage()
         self.panels = []
+        self.fit_panels = None
         self.marks = {}
         self.show_doors = False
         self.show_back = True
@@ -65,6 +67,7 @@ class Canvas(QWidget):
             w,
             h,
             camera=self.camera,
+            fit_panels=self.fit_panels,
             marks=self.marks,
             show_doors=self.show_doors,
             show_back=self.show_back,
@@ -76,12 +79,18 @@ class Canvas(QWidget):
         self.image = QImage(data, w, h, w * 3, QImage.Format_RGB888).copy()
         self.update()
 
+    def follow(self, camera):
+        self.camera = camera
+        self.invalidate()
+
     def reset_camera(self):
         self.camera = Camera()
+        self.cameraChanged.emit(self.camera)
         self.invalidate()
 
     def projection(self, value):
         self.camera = Camera(*value)
+        self.cameraChanged.emit(self.camera)
         self.invalidate()
 
     def showEvent(self, event):
@@ -139,6 +148,7 @@ class Canvas(QWidget):
                 azimuth=(self.initial.azimuth - diff.x() * 0.5) % 360,
                 elevation=min(90, max(-90, self.initial.elevation + diff.y() * 0.5)),
             )
+        self.cameraChanged.emit(self.camera)
         self.invalidate()
 
     def mouseReleaseEvent(self, event):
@@ -161,5 +171,6 @@ class Canvas(QWidget):
     def wheelEvent(self, event):
         direction = 1.12 if event.angleDelta().y() > 0 else 1 / 1.12
         self.camera = replace(self.camera, zoom=max(0.25, min(8, self.camera.zoom * direction)))
+        self.cameraChanged.emit(self.camera)
         self.invalidate()
         event.accept()
