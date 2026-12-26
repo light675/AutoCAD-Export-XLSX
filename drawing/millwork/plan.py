@@ -95,6 +95,18 @@ class Plan:
     def project(self):
         return self.brief.data["project"]
 
+    def over_stock(self) -> set[str]:
+        """纹理已指定的板件不可旋转装板。出图警告与报价待核使用同一规则。"""
+        a, b = self.project["stock_length"], self.project["stock_width"]
+        result = set()
+        for item in self.pieces:
+            length, width, _ = item.measure.size
+            aligned = length <= a and width <= b
+            rotated = item.grain in ("不限", "未指定") and length <= b and width <= a
+            if not (aligned or rotated):
+                result.add(item.code)
+        return result
+
     def expected(self):
         return Reading([p.measure for p in self.pieces])
 
@@ -290,10 +302,9 @@ def plan_house(payload: dict) -> Plan:
     p = plan.project
     if p["measurement"] == "方案":
         plan.problem("project.measurement", "尺寸来自方案，生产前须复尺。", "提示")
+    large = plan.over_stock()
     for item in plan.pieces:
-        length, w, _ = item.measure.size
-        a, b = p["stock_length"], p["stock_width"]
-        if not (length <= a and w <= b or item.grain in ("不限", "未指定") and length <= b and w <= a):
+        if item.code in large:
             plan.problem(
                 item.code, f"{item.owner} 的 {item.code} 超出原板尺寸，需确认拼接、纹理或换板。", "提示"
             )

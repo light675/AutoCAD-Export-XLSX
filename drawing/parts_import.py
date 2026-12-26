@@ -120,9 +120,28 @@ def _legacy_group(record):
         _issues(record, "旧版工艺已截短，请回看原图")
 
 
+def _wood_part(record, section):
+    """保留出图工作簿的定位信息和计价限制，包括只生成部分板件的试画。"""
+    if record.get("构件"):
+        record.setdefault("图框ID", record["构件"])
+    if record.get("材质饰面"):
+        record.setdefault("材料", record["材质饰面"])
+    values = [record.get(k) for k in ("墙号", "构件", "材质饰面", "纹理", "备注/工艺")]
+    if any(values):
+        record["备注/工艺"] = " · ".join(filter(None, values))
+    if "试画" in section.grid.cell(0, 0) or record.get("计价复核") == "试画":
+        _issues(record, "局部试画，请勿作为完整用量")
+    elif record.get("计价复核"):
+        _issues(record, "出图待核，请查看交叉核验与原板尺寸")
+    if record.get("AI意见") in ("差异", "需复核"):
+        _issues(record, "AI 建议复核")
+
+
 def _finish(record, section, r):
     if section.columns("产品组"):
         _legacy_group(record)
+    if section.name in ("DXF 算法", "DWG 实测"):
+        _wood_part(record, section)
     if needs_name(record.get("部件名称", "")):
         record["部件名称"] = ""
     status = record.get("处理", "").strip()

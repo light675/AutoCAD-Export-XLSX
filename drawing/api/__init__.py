@@ -74,6 +74,7 @@ __all__ = [
     "deliver",
     "review_pair",
     "reopen_delivery",
+    "quote_delivery",
     "request_review",
     "inspect_pair",
 ]
@@ -81,6 +82,10 @@ __all__ = [
 
 def __getattr__(name):
     # 只在调用出图时加载 PDF 引擎，基础 DXF 解析不依赖桌面环境与 MCP。
+    if name == "quote_delivery":
+        from drawing.millwork.quotation import quote_delivery
+
+        return quote_delivery
     if name == "reopen_delivery":
         from drawing.millwork.archive import reopen_delivery
 

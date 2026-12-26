@@ -29,6 +29,8 @@ STATES = {
     "结论冲突": (S.ERROR, S.RED),
     "相符": (S.MINT, S.TEAL),
     "未核对": (S.MIST, S.MUTED),
+    "待核": (S.WARN, S.AMBER),
+    "试画": (S.MIST, S.MUTED),
 }
 
 
@@ -146,6 +148,10 @@ class Report:
         if dwg:
             head += ["AI 意见"]
             widths += [12]
+        head.append("计价复核")
+        widths.append(13)
+        oversized = self.plan.over_stock() if self.plan else set()
+        incomplete = not self.audit.matches or self.audit.views is None
         rows = []
         for m in reading.parts:
             ref = units.get(m.code)
@@ -154,6 +160,10 @@ class Report:
             row = [m.code, m.name, *m.size, m.quantity, *spec, handles]
             if dwg:
                 row.append(notes[m.code].conclusion if m.code in notes else "未复核")
+            pending = (
+                incomplete or m.code in oversized or (m.code in notes and notes[m.code].conclusion != "一致")
+            )
+            row.append("试画" if self.sample else "待核" if pending else "")
             rows.append(row)
         count = sum(m.quantity for m in reading.parts)
         info = (
@@ -171,7 +181,7 @@ class Report:
             head,
             widths,
             rows,
-            flags=(12,) if dwg else (),
+            flags=(12, 13) if dwg else (12,),
         )
         if reading.model and reading.model.solids:
             self.assembly(book, reading, dwg)

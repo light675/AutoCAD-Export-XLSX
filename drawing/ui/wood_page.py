@@ -166,7 +166,11 @@ class WoodPage(QWidget):
         main = QWidget()
         box = layout(main, vertical=True, gap=10)
         self.report = label("", "lead", wrap=True)
-        box.addWidget(self.report)
+        head = layout()
+        head.addWidget(self.report, 1)
+        self.estimate = button("转报价", self.quote, "primary", "sheet")
+        head.addWidget(self.estimate)
+        box.addLayout(head)
         self.final_view = Preview()
         self.final_view.size.setChecked(False)
         box.addWidget(self.final_view.panel, 1)
@@ -521,6 +525,11 @@ class WoodPage(QWidget):
         except Exception:
             self.final_view.clear("预览无法加载，请从成品目录打开 PDF。")
         self.jump(3)
+
+    def quote(self):
+        from .wood_quote import to_offer
+
+        to_offer(self)
 
     def recheck(self):
         directory = self.product.folder if self.product else self.owner.output

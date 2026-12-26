@@ -209,6 +209,7 @@ def millwork_test(samples, root, window, app):
     from .millwork.workflow import SAMPLE_DXF, SAMPLE_PDF, make_sample
     from .ui.interview import Interview
     from .ui.mcp_setup import Connection
+    from .ui.wood_quote import EstimateDialog
 
     # 便携包自检不需要 AutoCAD、网络或客户图纸，也不代替操作者确认试画。
     window.show_page(7)
@@ -230,6 +231,12 @@ def millwork_test(samples, root, window, app):
     connection = Connection(page, root)
     require("--workspace" in connection.code.toPlainText(), "MCP 配置缺少工作区")
     connection.close()
+    # 仅检查计价弹窗可加载，不构造确认，也不对局部试画生成报价。
+    page.product = job
+    dialog = EstimateDialog(page)
+    require(set(dialog.inputs) == {"护墙板", "门套", "柜体"}, "全屋报价单位缺失")
+    dialog.close()
+    page.product = None
     return {"proof_panels": job.count, "brief_fields": len(notes.facts), "full_delivery_approved": False}
 
 

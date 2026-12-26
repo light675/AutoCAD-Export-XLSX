@@ -153,6 +153,26 @@ def prefix_label(code: str) -> str:
     return PREFIX_MAP.get(m[0].upper(), "其他") if m else "其他"
 
 
+WOOD_GROUPS = ("护墙板", "门套", "柜体")
+
+
+def row_category(row):
+    """保留全屋出图的构件类别。历史图纸继续按原编号识别。"""
+    code = str(row.get("部件编号", "")).strip()
+    explicit = row.get("构件大类")
+    if explicit in WOOD_GROUPS:
+        return explicit
+    generated = row.get("文字图层") == "AX-PART" or row.get("_source_sheet") in ("DXF 算法", "DWG 实测")
+    if generated and re.fullmatch(r"G[0-9]{4,6}", code):
+        name = row.get("部件名称")
+        if name == "护墙板":
+            return "护墙板"
+        if name in ("筒子立板", "筒子横板", "套线立板", "套线横板"):
+            return "门套"
+        return "柜体"
+    return prefix_label(code)
+
+
 def date_value(value):
     raw = str(value or "").removesuffix(".0")
     valid = parse_valid_date(raw)
@@ -261,7 +281,7 @@ def prepare_lines(rows: list[dict]) -> list[Line]:
                 code,
                 frame,
                 name,
-                prefix_label(code),
+                row_category(row),
                 size,
                 qty,
                 price,

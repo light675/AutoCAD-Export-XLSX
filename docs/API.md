@@ -108,6 +108,7 @@ print(len(assembly.panels), len(review.findings))
 - **处理旧表**。`plan_names(path, reference)` 生成证据，`write_names(plan.source, changes)` 只写批准的空名。`plan_corrections(path)` 和 `save_corrected_copy(plan, approved, folder)` 用于 UTF-8 文本 DXF 副本。图纸校订未开放任意网络写入工具。
 - **出图**。`brief_template()` 和 `field_guide()` 返回需求结构。`local_notes(text)` 离线提取，或在使用者同意后用 `request_notes(config, text, consent=True)`。逐项确认后生成 `draft`，`propose_changes` 对比新旧字段。`load_form`、`save_form` 读取或保存需求书。`plan_house(payload)` 检查，`make_sample(payload, folder, owner, with_dwg=False)` 试画。人工审阅后，`deliver` 需要原需求、输出位置、原试画目录和实际的 `code`、`reviewer`、`confirmed`。
 - **复核**。`inspect_pair(dxf, dwg)` 读取成品，`request_review` 可调用既有模型服务，`review_pair` 另存结果，`reopen_delivery` 继续复核已有成果。成品及证据变化时旧意见失效。
+- **成品转报价**。`estimate = api.quote_delivery(folder, output, rates={"柜体": ("件", 42), "门套": ("米", 29.25)})` 从出图目录读取本版资料，返回内部工作簿 `estimate.path` 与项目 `estimate.project`。只传本项目含有的类别，未填单价留空。可用 `brief_id` 限定需求版次、`feedback=(audit, review)` 带入通过 `drawing.millwork.evidence.checked_feedback` 校验的意见。
 - **客户报价**。`preview_offer`、`export_offer` 要求使用相同的工作簿、抬头和标志。请以当前预览的 `offer_id` 为准。
 
 二次开发时在 `drawing/api` 维护路由与契约，在 `drawing/mcp` 维护工具权限及分页，在 `drawing/millwork` 维护字段、检查和几何，在 `drawing/ui` 维护交互。模型输出只进入候选和复核记录，实际取数、写文件和确认流程由本地程序负责。

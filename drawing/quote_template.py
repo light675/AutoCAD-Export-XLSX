@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from drawing.tabular import Sheet
-from quote_data import UNITS, number, prefix_label
+from quote_data import UNITS, number, row_category
 
 PRINT = "报价表（打印版）"
 LEDGER = "明细台账（可筛选）"
@@ -35,7 +35,7 @@ class RateLinks:
                 self.rows[title] = r if title not in self.rows else None
 
     def restore(self, printed: Sheet, r: int, entry: dict):
-        category = prefix_label(entry.get("部件编号", ""))
+        category = row_category(entry)
         row = self.rows.get(category)
         unit = entry.get("单位")
         if row is None or unit not in UNITS:
