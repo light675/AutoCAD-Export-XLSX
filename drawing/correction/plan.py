@@ -14,7 +14,7 @@ from pathlib import Path
 from ezdxf.tools.text import plain_mtext
 
 from cutlist_parser import FORMULA_RE, dimensions, extract_part_code, parse_block_cutlist, parse_qty
-from drawing.naming.source import inspect_table
+from drawing.naming.reference import known_reference
 from drawing.naming.suggest import suggest
 from drawing.naming.types import Item, checked_name, needs_name
 from dxf_reader import PROCESS_LAYERS, layer_key
@@ -310,9 +310,7 @@ def create(path: Path, reference: Path | None = None, layers=PROCESS_LAYERS):
     ref_digest = ""
     if reference:
         reference = Path(reference)
-        ref = inspect_table(reference)
-        ref_digest = ref.digest
-        known = [r for r in ref.rows if not r.missing]
+        ref_digest, known = known_reference(reference)
     else:
         known = []
     guesses, conflicts = suggest(items, known)

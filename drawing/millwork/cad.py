@@ -240,6 +240,8 @@ def create_dxf(plan: Plan, path: Path, *, sample=False):
     if not plan.pieces or path.suffix.lower() != ".dxf":
         raise ValueError("需要有效板件和 DXF 文件名。")
     sheet = Sheet()
+    for layer, color in plan.colors.items():
+        sheet.doc.layers.get(layer).color = color
     x, top = _views(sheet, plan, sample)
     x = _schedule(sheet, plan, x, top)
     _flat(sheet, plan, x, top)

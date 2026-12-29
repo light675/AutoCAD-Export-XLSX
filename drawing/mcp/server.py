@@ -23,7 +23,7 @@ from desktop_models import VERSION
 from drawing.dwg import status
 from drawing.millwork.native import ready
 
-from . import documents, millwork
+from . import documents, millwork, sketch
 from .workspace import FOLDER, Workspace
 
 MAX_INPUT = 2 * 1024 * 1024
@@ -118,6 +118,7 @@ def create_server(config: Workspace):
 
     documents.register(server, expose, config)
     millwork.register(server, expose, config)
+    sketch.register(expose, config)
     return server
 
 

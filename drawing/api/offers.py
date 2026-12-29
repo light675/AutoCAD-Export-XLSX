@@ -8,7 +8,7 @@ from __future__ import annotations
 from drawing.offers.delivery import export_offer, preview_offer
 from drawing.offers.model import IDENTITY_LIMITS
 
-from .schema import MIB, Invalid, check, flag, output_file, save_file, string
+from .schema import Invalid, check, flag, output_file, save_file, save_logo, string
 
 FIELDS = {"file", "identity", "logo"}
 
@@ -19,9 +19,7 @@ def _inputs(data, root):
     check(identity, IDENTITY_LIMITS, name="identity")
     options = {"identity": {k: string(v, k, IDENTITY_LIMITS[k]) for k, v in identity.items()}}
     if "logo" in data:
-        options["logo"] = save_file(
-            root, data["logo"], {".png", ".jpg", ".jpeg"}, role="logo", max_size=4 * MIB
-        )
+        options["logo"] = save_logo(root, data["logo"])
     return path, options
 
 

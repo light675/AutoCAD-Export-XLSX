@@ -182,7 +182,52 @@ def _decode(text):
 
 
 def read_shapes(text: str) -> Reading:
-    shapes, labels, errors = _decode(text)
+    return _match_contours(*_decode(text))
+
+
+def read_dxf_contours(doc) -> Reading:
+    """直接量测试画的下料轮廓和板号，不从公式复制尺寸。"""
+    shapes, labels = [], []
+    for entity in doc.modelspace():
+        layer = entity.dxf.get("layer", "")
+        if layer not in {"AX-CUT", "AX-ID", "AX-PART", "AX-3D"}:
+            continue
+        handle = entity.dxf.handle
+        if (
+            not handle
+            or entity.dxf.get("invisible", 0)
+            or layer not in doc.layers
+            or doc.layers.get(layer).is_off()
+            or doc.layers.get(layer).is_frozen()
+        ):
+            raise ValueError(f"试画 {layer} 对象 {handle} 缺少句柄或不可见。")
+        if layer in {"AX-PART", "AX-3D"}:
+            continue
+        if layer == "AX-CUT" and entity.dxftype() == "LWPOLYLINE":
+            if (
+                len(entity) != 4
+                or entity.has_arc
+                or entity.has_width
+                or entity.dxf.elevation
+                or entity.dxf.extrusion != (0, 0, 1)
+            ):
+                raise ValueError(f"试画轮廓 {handle} 需要 XY 平面的直边矩形。")
+            shape = _Shape(handle, entity.dxf.flags, _num(entity.dxf.thickness))
+            shape.vertices = [(_num(x), _num(y)) for x, y in entity.get_points("xy")]
+            shapes.append(shape)
+        elif layer == "AX-ID" and entity.dxftype() == "TEXT":
+            point = entity.dxf.insert
+            if point.z or entity.dxf.extrusion != (0, 0, 1) or entity.dxf.halign or entity.dxf.valign:
+                raise ValueError(f"试画标记 {handle} 的定位方式不符。")
+            labels.append((handle, _num(point.x), _num(point.y), entity.dxf.text.strip()))
+        else:
+            raise ValueError(f"试画 {layer} 对象 {handle} 类型异常。")
+        if max(len(shapes), len(labels)) > MAX_CUTS:
+            raise ValueError("试画轮廓或板号超过上限。")
+    return _match_contours(shapes, labels, [])
+
+
+def _match_contours(shapes, labels, errors):
     used = set()
     groups = defaultdict(list)
     contours = []

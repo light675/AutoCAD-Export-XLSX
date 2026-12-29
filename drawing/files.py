@@ -5,11 +5,30 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
+
+
+def checksum(path: Path):
+    """按原始字节计算文件版本，供文档、补名和校订在提交前复核。"""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as fp:
+        for chunk in iter(lambda: fp.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def unused(path: Path, *, folder=False):
+    """同名结果保留，保护之前手填的单价和备注。"""
+    candidate, index = path, 1
+    while candidate.exists():
+        index += 1
+        candidate = path.with_name(f"{path.name}_{index}" if folder else f"{path.stem}_{index}{path.suffix}")
+    return candidate
 
 
 def publish_copy(target: Path, writer: Callable[[Path], None]) -> Path:

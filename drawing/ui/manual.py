@@ -87,7 +87,10 @@ class Manual(QDialog):
         QShortcut(QKeySequence.FindPrevious, self, activated=lambda: self.step(-1))
         self.chapters.activated.connect(self.select_chapter)
         current = owner.pages.currentIndex() if owner else 0
-        self.select_chapter(2 if current == 7 else 1 if current in (1, 3, 4, 5, 6, 8) else 0)
+        chapter = 2 if current == 7 else 1 if current in (1, 3, 4, 5, 6, 8) else 0
+        if current == getattr(owner, "STUDIO", None):
+            chapter = next(i for i, guide in enumerate(GUIDES) if guide.source == "docs/STUDIO.md")
+        self.select_chapter(chapter)
 
     def follow(self, url):
         if url.scheme() == "https":

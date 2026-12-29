@@ -1,22 +1,30 @@
 # 图纸出表 · 全屋木作
 
+**试用新版设计助手**　按 [Windows 开发说明](windows/BUILD.md#本地开发) 安装依赖并运行 `desktop_app.py`。在「AI 对话」中选择「试一套玄关柜」，发送后即可查看整柜方案和校样。已有图纸需要出表时，切换到「DXF 导出」。详见[设计对话与知识库](docs/STUDIO.md)。
+
+新版设计助手已随源码提供。下方下载链接仍指向 v2.0.1 便携版，界面与源码版有所不同。
+
 [**下载 Windows x64 便携版**](https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.1/CAD-Export-Windows-x64-v2.0.1.zip)　·　[空白 Word 需求书](https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.1/Millwork-Brief-zh-CN.docx)　·　[成果样例](https://github.com/light675/AutoCAD-Export-XLSX/releases/download/v2.0.1/Millwork-Example-zh-CN.zip)　·　[版本说明与校验值](https://github.com/light675/AutoCAD-Export-XLSX/releases/tag/v2.0.1)
 
 **已有图纸**，拖入 CAD、下料表或扫描件，核对板件、尺寸和数量，再生成内部报价与客户单。**准备画新图**，手填需求或让 AI 整理访谈，选择一个构件试画。使用者看过校样并确认后，再生成整套图纸和两路清单。
 
 [工作台手册](docs/WORKBENCH.md)　·　[全屋出图](docs/WOODWORK.md)　·　[AI 与 MCP](docs/MCP.md)　·　[HTTP 与 Python](docs/API.md)　·　[构建](windows/BUILD.md)　·　[原作者 light675 与二次开发署名](#二次开发与署名)
 
-![全屋出图的核对定位页面。左侧是玄关墙面，门套已选为试画范围，右侧列出超原板等问题。](docs/wood-plan.png)
+![源码版的 AI 对话首页，左侧切换 DXF 导出，输入框上方切换自主绘制、审查和补全。](docs/desktop-studio.png)
+
+玄关柜练习的三步实测画面　[局部试画 4 件](docs/studio-proof.png)　·　[查看整柜 14 件](docs/studio-cabinet.png)　·　[确认后重开 DWG 复测](docs/studio-delivery.png)
 
 ## 第一次使用
 
-下载 **Windows 便携版**，完整解压到可写目录，双击 `图纸出表.exe`。请保留旁边的 `_internal` 文件夹。无需安装 Python。便携包未做代码签名，请在发布页核对 SHA-256。左下角「使用说明」支持离线搜索。
+将 Windows 便携包完整解压到可写目录，双击 `图纸出表.exe`。请保留旁边的 `_internal` 文件夹。无需安装 Python。便携包未做代码签名，请按对应版本的 `SHA256SUMS.txt` 核对。左下角「使用说明」支持离线搜索。
 
 | 手头的资料 | 从这里开始 | 使用条件 |
 | --- | --- | --- |
-| DXF、下料 CSV 或 XLSX | 导出工作台 → 检查并导出 | 本地直接读取 |
-| 文字 PDF、扫描 PDF、照片或多页 TIFF | 导出工作台 → 核查结果 → 对照原图 | 便携版含离线 OCR 模型。支持 Windows WIA 扫描仪，也可导入已扫文件 |
-| DWG | 导出工作台 → 添加文件 | 已安装 AutoCAD Core Console 或 ODA File Converter |
+| 参考图、构件用料表和简短要求 | AI 对话 → 自主绘制 → 看整柜或试画板件 | 可在本机处理。选择在线模型后每轮核对资料范围 |
+| 已有毫米制 DXF 需要补标 | AI 对话 → 审查 → 去补标 | 只补可由矩形轮廓实测的宽高，另存后复查 |
+| DXF、下料 CSV 或 XLSX | DXF 导出 → 检查并导出 | 本地直接读取 |
+| 文字 PDF、扫描 PDF、照片或多页 TIFF | DXF 导出 → 核查结果 → 对照原图 | 便携版含离线 OCR 模型。支持 Windows WIA 扫描仪，也可导入已扫文件 |
+| DWG | DXF 导出 → 选择文件 | 已安装 AutoCAD Core Console 或 ODA File Converter |
 | 柜体模型、板件坐标或外廓尺寸 | 三维柜体 → 导入模型或按尺寸建柜 | 实测几何和假设板位分开标记 |
 | 聊天记录、设计要求或 Word 需求书 | 全屋出图 → 对话整理、导入需求或直接填表 | 局部 DXF 试画可离线完成。正式生成和实测 DWG 需要已授权的 AutoCAD Core Console |
 | 旧表缺少板名，或需要比对两个版本 | 智能补名、版本对照 | 可借助已确认的图纸或下料表。名称勾选后另存副本 |
@@ -25,7 +33,9 @@ DWF 和 DWFx 请从源图另存为 DXF，或先打印为清晰 PDF。修改后�
 
 ## 从零画一套护墙板、门套与柜体
 
-1. 打开「全屋出图 → 加载示例」，先熟悉两面墙、五个构件和插座避让区。实际项目可用随包的 **全屋木作需求书**。和 AI 沟通时，先确认房间、墙号、尺寸依据、构件做法和留缝，缺项留给使用者补齐。
+![全屋出图的核对定位页面。左侧是玄关墙面，门套已选为试画范围，右侧列出超原板等问题。](docs/wood-plan.png)
+
+1. 打开「更多工具 → 全屋出图 → 加载示例」，先熟悉两面墙、五个构件和插座避让区。实际项目可用随包的 **全屋木作需求书**。和 AI 沟通时，先确认房间、墙号、尺寸依据、构件做法和留缝，缺项留给使用者补齐。
 2. 点「检查需求」。查看重叠、越界、门前净空、拆板和原板超限。选一个构件「开始试画」，核对局部 PDF、板号、开向和尺寸。点「三维试画」可旋转查看板件、分解装配并试开柜门。改动需求后要重新试画。
 3. 使用者本人看完后，填入确认人和校样末页的确认码，勾选同意再出整套图。保留整个成品目录，包含 DXF、DWG、分墙校对图、三维柜体检查资料和表格。
 4. 打开 **03 交叉核验**。在软件内按板号联查墙面、实测轮廓和装配实体，点「三维对照」同步旋转 DXF 和 DWG 柜体。需要模型复核时，用「AI 复核 → 交给 MCP 客户端」让 AI 调用取数工具，或用已有的 AI 服务评阅实测摘要。提交后点「查找本套图的复核意见」，系统会复测原图再匹配板号。没有模型意见会明确标出。查看 [MCP 接入指南和可复制的访谈指令](docs/MCP.md)。

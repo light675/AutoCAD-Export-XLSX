@@ -92,8 +92,8 @@ class _NoRedirect(HTTPRedirectHandler):
         raise ProviderError("AI 接口发生重定向。为保护密钥，本次连接已停止。")
 
 
-def post_json(config: Config, body: dict) -> bytes:
-    """只发送调用方明确构造的请求。地址和凭据只能来自配置。"""
+def _prepare(config: Config, body: dict):
+    """同步工具和可取消的设计对话共用同一组地址、密钥及请求限制。"""
     endpoint = config.endpoint()
     headers = {
         "Content-Type": "application/json",
@@ -107,6 +107,45 @@ def post_json(config: Config, body: dict) -> bytes:
     raw = json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
     if len(raw) > MAX_BYTES:
         raise ProviderError("本次请求过大，请缩小范围。")
+    return endpoint, headers, raw
+
+
+async def post_json_async(config: Config, body: dict) -> bytes:
+    """会话取消时退出请求上下文，关闭连接。回环服务始终直连，禁止跟随重定向。"""
+    import asyncio
+
+    import httpx2
+
+    endpoint, headers, raw = _prepare(config, body)
+    headers["Accept-Encoding"] = "identity"
+    try:
+        async with (
+            asyncio.timeout(config.timeout),
+            httpx2.AsyncClient(
+                verify=ssl.create_default_context(),
+                trust_env=not config.local,
+                follow_redirects=False,
+                timeout=config.timeout,
+            ) as client,
+            client.stream("POST", endpoint, headers=headers, content=raw) as response,
+        ):
+            if 300 <= response.status_code < 400:
+                raise ProviderError("AI 接口发生重定向。为保护密钥，本次连接已停止。")
+            if response.status_code != 200:
+                raise ProviderError(f"AI 服务返回 HTTP {response.status_code}，请检查模型名称、密钥和接口地址。")
+            payload = bytearray()
+            async for chunk in response.aiter_raw():
+                if len(payload) + len(chunk) > MAX_BYTES:
+                    raise ProviderError("AI 响应过大，已丢弃。")
+                payload.extend(chunk)
+            return bytes(payload)
+    except (TimeoutError, OSError, httpx2.HTTPError, httpx2.InvalidURL) as exc:
+        raise ProviderError("AI 服务无法连接、超时或证书不受信任。已保留本地建议。") from exc
+
+
+def post_json(config: Config, body: dict) -> bytes:
+    """只发送调用方明确构造的请求。地址和凭据只能来自配置。"""
+    endpoint, headers, raw = _prepare(config, body)
     request = Request(endpoint, data=raw, headers=headers, method="POST")
     handlers = [_NoRedirect(), HTTPSHandler(context=ssl.create_default_context())]
     if config.local:

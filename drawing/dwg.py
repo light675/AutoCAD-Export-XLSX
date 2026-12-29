@@ -11,12 +11,11 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .process import run_hidden
+from .process import cad_workspace, run_hidden
 
 CAD_FILES = frozenset({".dxf", ".dwg"})
 _CORE = "accoreconsole.exe"
@@ -148,8 +147,8 @@ def copy_as_dxf(path: Path):
         raise ValueError(
             "读取 DWG 需要本机 AutoCAD Core Console 或 ODA File Converter。也可在 CAD 中另存 DXF 后直接导入。"
         )
-    with tempfile.TemporaryDirectory(prefix="cad-read-") as folder:
-        folder = Path(folder).resolve()
+    with cad_workspace("cad-read-") as folder:
+        folder = folder.resolve()
         incoming = folder / "input"
         incoming.mkdir()
         copy = incoming / "model.dwg"

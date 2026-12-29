@@ -2,6 +2,41 @@
 
 桌面、Python 和本机 HTTP 共用解析、校验及报价逻辑。HTTP 是无状态的文件接口。需要带上下文的自动出图、DWG 逐件实测、全套校样确认和 AI 复核时，请使用下文的 Python 入口或 [MCP](MCP.md)。
 
+## 资料驱动的设计与审查
+
+以下调用使用真实的本机 MCP 客户端和服务，需安装 `requirements-mcp.txt`。程序默认离线。目录由调用者选择，需要一个已存在的本机专用项目文件夹。文件权限由 `Workspace` 固定。输入取第一层，所有成果另存。参数和练习文件见 [MCP 使用说明](MCP.md)。
+
+```python
+from pathlib import Path
+from drawing import api
+from drawing.mcp.workspace import Workspace
+
+workspace = Workspace(Path(r"E:\我的练习"), allow_output=True, share_details=True)
+request = api.DesignRequest(
+    text="做2扇门，每格3层板，首扇铰链左",
+    source="玄关立面.dxf",
+    materials="玄关用料.csv",
+    mode="draw",
+    use_knowledge=True,
+)
+result = api.run_design(workspace, request)
+print(result["phase"], result["message"])
+for prompt in result.get("questions", []):
+    print(prompt)
+```
+
+`mode` 取 `review`、`complete` 或 `draw`。审查只读。补全可以对已有 DXF 另存标注副本。自主绘制可生成非标草案，或依据参考图和构件用料表试画。多构件可用 `owner` 指定。一次执行允许的操作由模式、附件和本机权限共同决定。发生并发修改、缺项或冲突后必须重新检查。模型调用仅在传入 `config` 及 `consent=True` 后启用。传图还要在请求中指定 `send_preview=True`。不得把 API 密钥或确认码放在原话中。
+
+需要自行编排时，`api.preview_design_sources`、`api.draw_design_sample`、`api.recheck_design_sample` 共享资料及版本校验。`api.Knowledge` 保存版本化记录。`api.learn_brief` 从一份已校验需求书或前后两版中提取候选，`api.learn_layers` 从历史 DXF 提取可复用的图层索引色。新增和修改只产生待审核版本。仅本地人工管理可以调用 `decide` 采用或撤回，`save_knowledge` 必须带上原有 `revision`。MCP 只查询已采用条目。
+
+项目范围内调用资料预览、试画、复查时，请给这三步传入同一版本的 `knowledge=api.load_knowledge(output).for_design(use_preferences=True)`，其中 `output` 是项目的「图纸出表成果」目录。只核对已采用规范时传 `use_preferences=False`。忽略规范、资料已变、规范更新或界面曾采用的偏好失效，都会中止后续写出。若出现保存锁提示，先关闭使用同一目录的其他窗口，确认没有进程正在保存，再备份知识文件、检查该目录是否留有异常退出产生的 `.knowledge.lock`。
+
+补全模式仅允许另存可实测的矩形标注，不接受用料清单。对已有图使用自主绘制时，仅按本轮请求新增图元。新建草图若需要补标，结果同时返回补标前的 `initial_job` 和复查后的 `job`。当前轮次的图纸或待复核副本均可通过相应的 `folder` 找到。
+
+`api.sketch_actions`、`api.review_drawing`、`api.preview_drawing` 和 `api.draw_sketch` 提供同源的草图能力。Python 层的路径由宿主提供，外部模型请走 MCP 的文件名及权限检查。已有图要携带上次读取的 SHA-256。批次内任意操作失败均不发布该批次。
+
+试画经本人核对后，由本机界面单独调用 `api.approve_design`。仅当本机另行允许 DWG、输出和详情时才能使用。它需要本人填写的实际确认人、校样码和明确确认，独立生成并复测整套图。此入口不在内置对话模型的工具列表中。核查 `audit` 的版本、错误和差异，后续 AI 意见仍与实测记录分列。
+
 ## 启动本机服务
 
 桌面版打开「导出设置」，在底部点「启动接口」。默认端口 8765，也可填 0 自动分配。使用界面显示的地址和本次 Bearer 令牌。停止后，该服务就不再接受请求。用完请关闭。

@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from drawing.dwg import _READ_SCRIPT, detect
 from drawing.files import publish_copy
-from drawing.process import run_hidden
+from drawing.process import cad_workspace, run_hidden
 from dxf_reader import read_dxf_safely
 
 from .projection import Element, read_views
@@ -74,7 +73,11 @@ def _run(source, folder, *, record, assembly=False):
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("AutoCAD 独立作业未完成。请检查本机安装与授权。") from exc
     file = folder / ("inspection.tsv" if record else "whole.dwg")
-    if code or not file.is_file() or file.is_symlink() or not file.stat().st_size:
+    if code:
+        raise ValueError(
+            "AutoCAD 独立作业未正常退出。请检查本机授权、Windows「文档」目录和隔离配置的读写权限。"
+        )
+    if not file.is_file() or file.is_symlink() or not file.stat().st_size:
         raise ValueError("AutoCAD 未返回测量数据。" if record else "AutoCAD 未生成可读的 DWG。")
     return file
 
@@ -83,8 +86,8 @@ def create_dwg(source: Path, destination: Path) -> Path:
     """仅用于应用按已核对需求生成的 DXF，已存在的目标文件不会被覆盖。"""
     if source.suffix.lower() != ".dxf" or destination.suffix.lower() != ".dwg":
         raise ValueError("交付文件格式不正确。")
-    with tempfile.TemporaryDirectory(prefix="cad-new-") as temp:
-        data = _run(source, Path(temp), record=False)
+    with cad_workspace("cad-new-") as temp:
+        data = _run(source, temp, record=False)
         with data.open("rb") as stream:
             if stream.read(6) != b"AC1032":
                 raise ValueError("保存结果不是 DWG 2018 格式，请核对 AutoCAD 版本。")
@@ -105,14 +108,14 @@ def observations(source: Path, *, assembly=False) -> str | Capture:
     with source.open("rb") as file:
         if file.read(6) != b"AC1032":
             raise ValueError("请选择本软件生成的 DWG 2018 交付图。")
-    with tempfile.TemporaryDirectory(prefix="cad-check-") as temp:
-        result = _run(source, Path(temp), record=True, assembly=assembly)
+    with cad_workspace("cad-check-") as temp:
+        result = _run(source, temp, record=True, assembly=assembly)
         if result.stat().st_size > 64 * 1024 * 1024:
             raise ValueError("测量结果过大，请按墙面分批生成。")
         lines = result.read_text(encoding="utf-8-sig")
         if not assembly:
             return lines
-        saved = Path(temp) / "result.dxf"
+        saved = temp / "result.dxf"
         if not saved.is_file() or saved.is_symlink() or not 48 <= saved.stat().st_size <= 1024**3:
             raise ValueError("未能从 DWG 取得三维核验副本，无法确认装配实体。")
         doc, mode = read_dxf_safely(saved)

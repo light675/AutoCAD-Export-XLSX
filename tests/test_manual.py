@@ -54,7 +54,7 @@ class HelpContents(unittest.TestCase):
         config = json.loads(snippets("MCP", "json")[0])["mcpServers"]["cad-export"]
         self.assertEqual(config["args"][:2], ["--mcp", "--workspace"])
         self.assertNotIn("--allow-output", config["args"])
-        for f in ("server", "documents", "millwork"):
+        for f in ("server", "documents", "millwork", "design", "sketch", "intake"):
             src = (ROOT / "drawing" / "mcp" / (f + ".py")).read_text(encoding="utf8")
             for tool in re.findall(r"@expose\([^\n]+\)\s+def (\w+)\(", src):
                 self.assertIn(tool, mcp)

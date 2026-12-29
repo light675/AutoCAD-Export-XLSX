@@ -26,15 +26,18 @@ class _Writer(QThread):
         try:
             kwargs = {"progress": self.progress.emit} if self.steps else {}
             self.result = self.func(*self.args, **kwargs)
-        except (OSError, ValueError) as exc:
+        except OSError:
+            self.error = "无法读写文件。请检查文件是否被占用，以及目录权限。"
+        except ValueError as exc:
             self.error = str(exc)[:550]
         except Exception as exc:
             self.error = f"保存或回读失败（{type(exc).__name__}）。请检查输入格式与目录。"
 
 
 class SaveJob(QDialog):
-    def __init__(self, owner, func, *args, caption="正在保存并核对副本…", steps=False):
+    def __init__(self, owner, func, *args, caption="正在保存并核对副本…", steps=False, failure="未能保存"):
         super().__init__(owner)
+        self.failure = failure
         self.setWindowTitle("图纸出表")
         self.setWindowFlag(Qt.WindowCloseButtonHint, False)
         self.setMinimumWidth(350)
@@ -59,6 +62,6 @@ class SaveJob(QDialog):
         finally:
             self.job.wait()
         if self.job.error:
-            QMessageBox.warning(self.parent(), "未能保存", self.job.error)
+            QMessageBox.warning(self.parent(), self.failure, self.job.error)
         self.deleteLater()
         return self.job.result

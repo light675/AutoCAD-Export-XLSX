@@ -9,6 +9,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from drawing.files import unused
+
 
 def parser_for(mode: str):
     parser = argparse.ArgumentParser(
@@ -78,15 +80,6 @@ def find_files(folder, mode):
         if p.name.lower().endswith("_1_拆单下料表.csv") and p.stem.removesuffix("_1_拆单下料表") not in stems
     ]
     return latest + old
-
-
-def unused(path: Path, *, folder=False):
-    """同名结果保留，保护之前手填的单价和备注。"""
-    candidate, index = path, 1
-    while candidate.exists():
-        index += 1
-        candidate = path.with_name(f"{path.name}_{index}" if folder else f"{path.stem}_{index}{path.suffix}")
-    return candidate
 
 
 def export_one(path: Path, args, mode: str):

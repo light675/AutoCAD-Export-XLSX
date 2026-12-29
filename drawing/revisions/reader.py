@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from desktop_models import Project
-from drawing.naming.source import checksum
+from drawing.files import checksum
 from drawing.pipeline import parse
 
 from .model import Document, Part

@@ -30,7 +30,7 @@ $python = ".\.venv\Scripts\python.exe"
 & $python build_windows.py --output .\dist\local-build
 ```
 
-输出必须指向一个新目录。构建工具用 PyInstaller 生成桌面与 MCP 两个入口，共享可替换的动态库。工具收集许可、离线模型、五章手册和空白 Word 模板，用官方 SDK 验证 stdio，在限定 PATH 的独立进程运行样例导出与功能自检，再校验 ZIP 并生成 `SHA256SUMS.txt`。应用图标由项目代码绘制。保留整个程序目录，避免单独分发 EXE。
+输出必须指向一个新目录。构建工具用 PyInstaller 生成桌面与 MCP 两个入口，共享可替换的动态库。工具收集许可、离线模型、六章手册和空白 Word 模板，用官方 SDK 验证 stdio，在限定 PATH 的独立进程运行样例导出与功能自检，再校验 ZIP 并生成 `SHA256SUMS.txt`。应用图标由项目代码绘制。保留整个程序目录，避免单独分发 EXE。
 
 可运行隐藏窗口自检。目录须为此前不存在的路径，成功时退出码为 0。目录中会出现 `report.json`、虚构客户的样例工作簿及测试图纸。也可以在输出目录后指定测试文件，此时只处理给定文件，不加载已保存的公司资料。测试目录不要打包。
 
@@ -39,7 +39,13 @@ $python = ".\.venv\Scripts\python.exe"
 & $python desktop_app.py --feature-test .\dist\feature-check
 ```
 
-功能自检在第二个空目录生成 `features.json`，覆盖扫描和人工复核、来源定位、核价与客户单、三维实体、补名、版本对照、需求试画、DXF 校订和离线帮助。它会检查试画停在用户确认页。正式发布前还需在具备条件的电脑用虚构需求演练一次真实 DWG 的保存、重新量测与差异核验。
+功能自检在第二个空目录生成 `features.json`，覆盖双入口切换、离线 MCP 三模式、试画范围和整柜方案、输入文件完整性、扫描和人工复核、来源定位、核价与客户单、三维实体、补名、版本对照、需求试画、DXF 校订和离线帮助。它会检查试画停在用户确认页。正式发布前还需在具备条件的电脑用虚构需求演练一次真实 DWG 的保存、重新量测与差异核验。
+
+开发时可额外运行 `& $python -B -m tests.verify_studio`。它只创建虚构项目，输出三种窗口尺寸下的界面截图、试画与追问记录，位置在 `.phase1-cache/studio-*`。输出目录不会加入便携包。
+
+本机已完成 AutoCAD 授权时，可用 `& $python -B -m tests.verify_studio --autocad` 仅对脚本新建的虚构项目演练校样码拒绝、确认、整套另存和重新测量。脚本保留 `cad-steps.json`，只记录作业阶段和失败位置。运行账户须能使用 Windows「文档」目录和独立的 AutoCAD 配置。始终保留 `/isolate` 与 `/readonly`。
+
+在安装了构建依赖的环境运行 `& $python -B -m tests.verify_portable <候选目录>`。目录应包含 ZIP、SHA256SUMS.txt、独立模板和解压后的「图纸出表」文件夹，或保留完整的构建目录。核对过程只读取文件，包含压缩包逐项比对、六章指南、OCR 模型、空白模板和程序内的异步运行库。模型服务响应与费用需单独验证。
 
 ## 公开发布使用的 Qt 源码附件
 

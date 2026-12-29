@@ -20,6 +20,91 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def studio_test(window, app):
+    """从整包里的真实窗口发起任务，防止只在源码环境中能导入 MCP 或绘图组件。"""
+    import time
+
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    from .files import checksum
+    from .ui.studio_dialogs import Approval
+    from .ui.studio_knowledge import Library
+    from .ui.studio_result import Gallery
+
+    studio = window.studio
+    composer = studio.composer
+    require(len(window.nav) == 2 and window.pages.currentWidget() is studio, "双入口或首页不符")
+    require(studio.config is None, "自检必须离线")
+    window.nav[1].click()
+    require(window.pages.currentIndex() == 0, "无法切到 DXF 导出")
+    window.nav[0].click()
+    studio.welcome.demo.click()
+    files = studio.chat.files
+    require(files.root and files.materials and files.source, "无法创建独立玄关练习。" + studio.notice.text())
+    source, bom = files.root / files.source, files.root / files.materials
+    before = [checksum(source), checksum(bom)]
+    modes = []
+
+    def send():
+        n = len(studio.chat.turns)
+        require(composer.send.isEnabled(), "发送按钮不可用")
+        composer.send.click()
+        deadline = time.monotonic() + 75
+        while studio.busy and time.monotonic() < deadline:
+            loop = QEventLoop()
+            QTimer.singleShot(25, loop.quit)
+            loop.exec()
+        if studio.busy:
+            studio.worker.requestInterruption()
+            studio.worker.wait()
+            app.processEvents()
+            raise RuntimeError("对话任务超时")
+        app.processEvents()
+        require(len(studio.chat.turns) == n + 1, "对话未返回结果。" + studio.notice.text())
+        turn = studio.chat.turns[-1]
+        require(not turn.result.get("model") and turn.result["events"][0] == "cad_status", "非离线 MCP")
+        modes.append(turn.mode)
+        return turn
+
+    trial = send()
+    require(trial.can_approve and trial.file(proof=True).is_file(), "试画没有停在人工确认")
+    require(studio.cards[-1].view.height() >= 160, "预览图面被压缩")
+    trial.checked_sample(current=True)
+    sample = trial.assembly()
+    gallery = Gallery(studio, trial.result, show_plan=True)
+    proof = Approval(studio, trial)
+    library = Library(studio, files.root)
+    try:
+        require(not proof.submit.isEnabled() and not trial.approved, "未填写确认信息却允许整套出图")
+        require(not library.book.history, "练习混入已有项目数据")
+        require(len(sample.boards) == 4 and sample.measured, "局部板件数异常")
+        require(gallery.cabinet and len(gallery.cabinet.canvas.panels) == 14, "整柜方案不符")
+    finally:
+        for dialog in (gallery, proof, library):
+            dialog.close()
+            dialog.deleteLater()
+    studio.new.click()
+    composer.modes["review"].click()
+    require(studio.attach([source]), "未能添加练习文件")
+    review = send()
+    require(review.result["phase"] == "已审查" and "job" not in review.result, "只读审查异常")
+    studio.follow_sketch(review, "complete")
+    copy = send()
+    require(
+        copy.file().is_file() and copy.file() != source and not copy.result["review"]["additions"]
+        and copy.result["events"].count("review_drawing") == 2,
+        "另存补标与复审异常",
+    )
+    require(before == [checksum(source), checksum(bom)], "练习原件有变化")
+    return {
+        "studio_modes": modes,
+        "studio_proof_pieces": len(sample.boards),
+        "studio_design_pieces": trial.result["design"]["check"]["total_pieces"],
+        "studio_added_dimensions": copy.result["review"]["dimensions"] - review.result["review"]["dimensions"],
+        "studio_originals_unchanged": True,
+    }
+
+
 def scan_test(samples, root):
     from .pipeline import export_to_stage
     from .scans.review import Review
@@ -416,8 +501,9 @@ def run(app, owner, folder):
         window = owner(root / "输出", root / "company.json", load_company=False)
         window.setAttribute(Qt.WA_DontShowOnScreen)
         window.show()
+        report = studio_test(window, app)
         samples = examples.create_examples(root)
-        report = scan_test(samples, root)
+        report.update(scan_test(samples, root))
         report.update(scanner_test(samples, root, window))
         report.update(locator_test(samples, root, window, app))
         report.update(names_test(samples, root, window))

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import shutil
@@ -161,7 +162,10 @@ def clean_environment():
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.upper().startswith(("PYTHON", "QT_", "QML", "CONDA", "CAD_EXPORT_"))
+        if not k.upper().startswith((
+            "PYTHON", "QT_", "QML", "CONDA", "CAD_EXPORT_", "DEEPSEEK_", "OPENAI_",
+            "ANTHROPIC_", "JIEPAI_",
+        ))
     }
     windows = os.environ["SystemRoot"]
     env["PATH"] = os.pathsep.join((windows, str(Path(windows) / "System32")))
@@ -287,20 +291,41 @@ async def verify_stdio(app, root, env):
     async with mcp.Client(params, read_timeout_seconds=45) as client:
         status = await client.call_tool("cad_status", {})
         info = status.structured_content
-        if status.is_error or not info or info["version"] != VERSION or info["write"] or info["dwg_allowed"]:
+        if (
+            status.is_error or not info or info["version"] != VERSION
+            or any(info.get(k) is not False for k in ("write", "dwg_allowed", "share_details"))
+        ):
             raise RuntimeError("MCP 只读启动状态异常。")
-        available = {t.name for t in (await client.list_tools()).tools}
-        if not {"check_brief", "parse_document"} <= available or available & {
-            "apply_names",
-            "approve_and_draw",
-            "plan_stock",
-            "write_brief",
-        }:
+        tools = (await client.list_tools()).tools
+        available = {t.name for t in tools}
+        allowed = {
+            "cad_status", "check_brief", "check_cabinet", "compare_revisions", "inspect_cad",
+            "list_inputs", "millwork_fields", "parse_document", "preview_brief_text", "preview_names",
+        }
+        if available != allowed or any(
+            not t.annotations or t.annotations.read_only_hint is not True for t in tools
+        ):
             raise RuntimeError("MCP 默认权限或工具注册异常。")
         reply = await client.call_tool("check_brief", {"brief": {}})
         if reply.is_error or reply.structured_content.get("ready_for_sample") is not False:
             raise RuntimeError("MCP 未能检查缺失的字段。")
         print(f"MCP stdio {len(available)} 项只读工具通过初始化检查")
+
+
+def check_features(features):
+    expected = {
+        "studio_modes": ["draw", "review", "complete"],
+        "studio_proof_pieces": 4,
+        "studio_design_pieces": 14,
+        "studio_added_dimensions": 4,
+        "studio_originals_unchanged": True,
+        "full_delivery_approved": False,
+        "source_unchanged": True,
+        "manual_chapters": len(GUIDES),
+    }
+    for key, value in expected.items():
+        if type(features.get(key)) is not type(value) or features[key] != value:
+            raise RuntimeError(f"桌面功能自检不符合预期（{key}）。")
 
 
 def main():
@@ -342,7 +367,9 @@ def main():
                 details = error.read_text(encoding="utf-8") if error.is_file() else ""
                 raise RuntimeError(f"{flag} 未通过，退出码 {result.returncode}。{details}")
             if flag == "--feature-test":
-                print((target / "features.json").read_text(encoding="utf-8"))
+                features = json.loads((target / "features.json").read_text(encoding="utf-8"))
+                check_features(features)
+                print(json.dumps(features, ensure_ascii=False, indent=2))
     artifacts.append(package(app, output))
     from drawing.millwork.form import WORD_TEMPLATE
 

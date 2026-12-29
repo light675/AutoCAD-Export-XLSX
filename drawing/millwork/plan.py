@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from drawing.cabinet.checks import Report, check_assembly
+from drawing.assemblies import check_model
+from drawing.cabinet.checks import Report
 from drawing.cabinet.layout import Design, build
 from drawing.cabinet.model import ROLES
 
@@ -85,6 +86,7 @@ class Plan:
     units: list[Unit] = field(default_factory=list)
     pieces: list[Piece] = field(default_factory=list)
     count: int = 0
+    colors: dict[str, int] = field(default_factory=dict)
     _by_size: dict = field(default_factory=dict, init=False, repr=False)
 
     @property
@@ -136,7 +138,7 @@ class Plan:
             for p in self.pieces
             if p.code in codes
         ]
-        return Plan(self.brief, [replace(unit, positions=items)], parts, len(items))
+        return Plan(self.brief, [replace(unit, positions=items)], parts, len(items), self.colors.copy())
 
     def problem(self, key, message, level="冲突"):
         self.brief.issues.append(Issue(key, message, level))
@@ -181,7 +183,7 @@ def _cabinet(plan: Plan, unit: Unit):
     front = max((p.size[0] for p in assembly.panels if p.kind == "door"), default=0) + design.depth
     if front > plan.walls[unit.wall]["clear_depth"] + EPS:
         raise ValueError(f"柜体含开启所需净空约 {fmt(front)} mm，超过前方可用深度。")
-    unit.structure = check_assembly(assembly)
+    unit.structure = check_model(assembly)
     for issue in unit.structure.findings:
         plan.problem(
             unit.key,

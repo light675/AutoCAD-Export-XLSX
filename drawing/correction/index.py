@@ -13,6 +13,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from drawing.files import checksum as file_hash
+
 TEXT_TYPES = {b"TEXT", b"MTEXT", b"ATTRIB"}
 TYPES = {*TEXT_TYPES, b"LWPOLYLINE"}
 DETAILS = {
@@ -69,11 +71,6 @@ class Index:
     anchors: list[tuple[str, float, float]] = field(default_factory=list)
     model_inserts: set[str] = field(default_factory=set)
     max_handle: int = 0
-
-
-def file_hash(path: Path):
-    with Path(path).open("rb") as fp:
-        return hashlib.file_digest(fp, "sha256").hexdigest()
 
 
 def _one(tags, code):

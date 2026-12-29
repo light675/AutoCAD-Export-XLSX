@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from desktop_models import DEMO_NAME
-from export_cli import unused
+from drawing.files import unused
 
 from .cabinet.layout import Design, build
 from .cabinet.model import Assembly

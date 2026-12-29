@@ -10,8 +10,9 @@ from dataclasses import asdict, fields
 from pathlib import Path
 
 from desktop_models import VERSION
+from drawing.assemblies import MODEL_UNITS, check_model, model_summary
 from drawing.cabinet import exchange
-from drawing.cabinet.checks import Options, check_assembly
+from drawing.cabinet.checks import Options
 from drawing.cabinet.layout import Design, build
 from drawing.cabinet.report import export_workbook
 from drawing.cabinet.tryfit import JOINTS
@@ -19,7 +20,7 @@ from drawing.dwg import status as dwg_status
 from drawing.naming.offline import LocalModel
 from drawing.naming.provider import Config, request_prepared, safe_rows
 from drawing.naming.save import write_names
-from drawing.naming.source import inspect_table
+from drawing.naming.source import PreviewMismatch, read_previewed_table
 from drawing.naming.suggest import plan_names
 from drawing.scans.assets import CHECKSUMS, model_dir
 
@@ -143,9 +144,11 @@ def _preview(data, root):
 def _apply(data, root):
     check(data, {"file", "document_id", "changes"}, {"file", "changes", "document_id"})
     key, changes = edits(data, required=True)
-    table = inspect_table(save_file(root, data["file"], TABLE))
-    if key != table.digest:
-        raise Invalid("文件与预览不一致，请重新读取。")
+    source = save_file(root, data["file"], TABLE)
+    try:
+        table = read_previewed_table(source, key)
+    except PreviewMismatch as exc:
+        raise Invalid("文件与预览不一致，请重新读取。") from exc
     result = write_names(table, changes)
     updated = sum(1 + len(row.linked) for row in table.missing if row.key in changes)
     return {"approved": len(changes), "updated_cells": updated, "file": output_file(result)}
@@ -175,7 +178,7 @@ def _cabinet(data, root):
     args = data.get("options", {})
     check(args, {f.name for f in fields(Options)}, name="options")
     unit = data.get("unit", "mm")
-    if unit not in ("mm", "cm", "m", "in") or unit != "mm" and "file" not in data:
+    if unit not in MODEL_UNITS or unit != "mm" and "file" not in data:
         raise Invalid("三维参数或坐标 JSON 只接受毫米。unit 仅供 DWG 或 DXF 指定几何单位。")
     project = project_from(data.get("project", {}), root)
     if "trial" in data:
@@ -190,33 +193,30 @@ def _cabinet(data, root):
             raise Invalid("请提交此次解析返回的试拼 ID。")
         rear = flag(trial, "rear", True)
         source = save_file(root, data["file"], SOURCE)
-        assembly = trial_assembly(source, trial["id"], project, joint=joint, rear=rear)
+        model = trial_assembly(source, trial["id"], project, joint=joint, rear=rear)
     elif "design" in data:
         design = data["design"]
         check(design, {f.name for f in fields(Design)}, name="design")
-        assembly = build(Design(**design))
+        model = build(Design(**design))
     elif "assembly" in data:
-        assembly = exchange.from_payload(data["assembly"])
+        model = exchange.from_payload(data["assembly"])
     else:
-        source = save_file(root, data["file"], CABINET)
-        if source.suffix.casefold() not in (".dxf", ".dwg") and unit != "mm":
+        model = save_file(root, data["file"], CABINET)
+        if model.suffix.casefold() not in (".dxf", ".dwg") and unit != "mm":
             raise Invalid("坐标表或 JSON 只接受毫米。")
-        assembly = exchange.read_model(source, unit=unit)
-    report = check_assembly(assembly, Options(**args))
+    report = check_model(model, unit=unit, options=args)
     response = {
-        "panels": len(assembly.panels),
-        "inferred": assembly.inferred,
+        **model_summary(report),
         "pairs": report.pairs,
         "notes": report.notes,
         "options": asdict(report.options),
         "findings": [asdict(f) for f in report.findings],
         "door_travel": [asdict(t) for t in report.travel],
-        "contacts": len(report.joints),
         "joints": [asdict(j) for j in report.joints[:5000]],
         "joints_truncated": len(report.joints) > 5000,
     }
     if flag(data, "include_model"):
-        response["assembly"] = exchange.to_payload(assembly)
+        response["assembly"] = exchange.to_payload(report.assembly)
     if flag(data, "include_excel"):
         path = export_workbook(report, root / "柜体结构检查.xlsx", project)
         response["file"] = output_file(path)

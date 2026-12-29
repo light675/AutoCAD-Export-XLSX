@@ -191,9 +191,11 @@ def _owners(items, texts):
     return bindings
 
 
-def _uncovered(lines, texts, covered, facts, terms):
+def _uncovered(lines, texts, covered, facts, terms, ignored_lines):
     retained = {(f.key, f.line, f.value) for f in facts}
     for n, (original, parts) in enumerate(zip(lines, texts, strict=True), 1):
+        if n in ignored_lines and original == "项目":
+            continue
         for part in parts:
             if (n, part) not in covered:
                 gaps = (part.owner + " " + part.content).strip() if len(parts) > 1 else original
@@ -216,7 +218,7 @@ def _uncovered(lines, texts, covered, facts, terms):
                         yield f"第 {n} 行  {part.owner} 请核对{field.title} {term.token}    {original[:100]}"
 
 
-def validate(raw, response, *, unparsed=(), source="离线"):
+def validate(raw, response, *, unparsed=(), source="离线", ignored_lines=()):
     """丢弃缺乏原话、未知字段、越界行号或单位有变化的字段，返回被拒绝的数量。"""
     lines = _lines(raw)
     if (
@@ -235,6 +237,8 @@ def validate(raw, response, *, unparsed=(), source="离线"):
     for item in response["items"]:
         try:
             section, row, f, n, options = _reference(item, texts)
+            if n in ignored_lines:
+                raise ValueError
             owner = owners.get((section, row), "")
             if owner is None:
                 raise ValueError
@@ -267,7 +271,7 @@ def validate(raw, response, *, unparsed=(), source="离线"):
     result.sort(key=lambda f: (order.index(f.section), f.row, INDEX[f.section].names().index(f.field)))
     gaps = list(unparsed)
     if source == "AI":
-        gaps.extend(_uncovered(lines, texts, covered, result, terms))
+        gaps.extend(_uncovered(lines, texts, covered, result, terms, ignored_lines))
     # 从原话独立收集编号。整段存疑或模型漏报时，剩下的构件也可能恰好齐全。
     mentioned = {}
     for n, parts in enumerate(texts, 1):
@@ -302,13 +306,47 @@ def _labelled(section, phrase):
     return field.key, raw
 
 
-def local_notes(raw) -> Notes:
+def _confirmed_phrase(section, phrase, verified):
+    """模型可解释口语语序，但仍须逐短句核对字段、数值和单位，不能按整行消除漏项。"""
+    if not verified or re.search(r"\d\s+\d", phrase):
+        return None
+    nouns = {"doors": ("柜门", "门板"), "shelves": ("每格的层板", "每格的搁板")}
+    suffix = {"doors": "扇", "shelves": "[块层]", "dividers": "块", "pieces": "格"}
+    for key, value in verified:
+        field = _FIELDS[section][key]
+        if field.kind not in {"mm", "count"}:
+            continue
+        labels = (field.title, *ALIASES.get(key, ()), *nouns.get(key, ()))
+        label = "(?:" + "|".join(map(re.escape, labels)) + ")"
+        unit = "(?:" + UNIT + ")?" if field.kind == "mm" else suffix.get(key, "")
+        pattern = label + r"(?:请|需要|要)?(?:做成|做|留|取|放|用|安排|设为|定为)(" + NUMBER
+        pattern += (unit + ")" if field.kind == "mm" else ")" + unit)
+        match = re.fullmatch(pattern, re.sub(r"\s+", "", phrase), re.I)
+        if match:
+            try:
+                parsed = _read(field, match[1])
+            except ValueError:
+                # 留给未识别短句的追问，不能用同一句中别的合法数值覆盖。
+                return key, None
+            if parsed == value:
+                return key, match[1]
+    return None
+
+
+def local_notes(raw, *, checked: Notes | None = None) -> Notes:
     """离线速记。每个对象写分组和编号，内容用逗号分开。不推断未说明的尺寸和工艺。"""
     lines = _lines(raw)
     items = []
     unparsed = []
     index = {k: 0 for k in INDEX}
     seen = {}
+    confirmed = {}
+    if checked and not checked.rejected and not checked.unparsed:
+        ids = {(f.section, f.row): f.value for f in checked.facts if f.field == "id"}
+        for fact in checked.facts:
+            if not fact.caution:
+                position = (fact.line, fact.section, ids.get((fact.section, fact.row), ""))
+                confirmed.setdefault(position, []).append((fact.field, fact.value))
     for n, line in enumerate(lines, 1):
         for part in fragments(line):
             section = part.section
@@ -329,6 +367,11 @@ def local_notes(raw) -> Notes:
                     items.extend(_item(section, row, t.field, t.token, n) for t in terms)
                 elif ambiguous(phrase):
                     unparsed.append(f"第 {n} 行  {part.owner} 请确认轴顺序和单位    {phrase[:100]}")
+                elif spoken := _confirmed_phrase(section, phrase, confirmed.get((n, section, part.owner))):
+                    if spoken[1] is None:
+                        unparsed.append(f"第 {n} 行  {part.owner} 请核对数值与单位    {phrase[:80]}")
+                    else:
+                        items.append(_item(section, row, *spoken, n))
                 elif field := _labelled(section, phrase):
                     key, val = field
                     if val and val not in ("待填写", "待确认", "请选择"):
@@ -387,7 +430,7 @@ def numbered_text(raw):
     return "\n".join(f"{i}. {line}" for i, line in enumerate(_lines(raw), 1))
 
 
-def checked_notes(raw, response) -> Notes:
+def checked_notes(raw, response, *, ignored_lines=()) -> Notes:
     """模型漏列编号时，只用同一对象明确写出的编号补齐关联，绝不依赖模型输出的行顺序。"""
     if (
         not isinstance(response, dict)
@@ -395,7 +438,7 @@ def checked_notes(raw, response) -> Notes:
         or not isinstance(response["items"], list)
         or len(response["items"]) > MAX_ITEMS
     ):
-        return validate(raw, response, source="AI")
+        return validate(raw, response, source="AI", ignored_lines=ignored_lines)
     fragments_by_line = [tuple(fragments(text)) for text in _lines(raw)]
     scopes = {}
     keys = {}
@@ -425,8 +468,8 @@ def checked_notes(raw, response) -> Notes:
             code, n = next(iter(walls.items()))
             additions.append(_item(section, row, "wall", code, n))
     if not additions or len(additions) + len(response["items"]) > MAX_ITEMS:
-        return validate(raw, response, source="AI")
-    result = validate(raw, {"items": [*response["items"], *additions]}, source="AI")
+        return validate(raw, response, source="AI", ignored_lines=ignored_lines)
+    result = validate(raw, {"items": [*response["items"], *additions]}, source="AI", ignored_lines=ignored_lines)
     added = {(a["section"], a["row"], a["field"]) for a in additions}
     return replace(
         result, facts=tuple(replace(f, source="原文编号") if f.key in added else f for f in result.facts)

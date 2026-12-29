@@ -12,7 +12,7 @@ import re
 import secrets
 import tempfile
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -101,7 +101,7 @@ def _dump(file, data):
 
 
 def _plain(path):
-    if path.is_symlink() or path.is_junction() or not path.is_file():
+    if path.is_symlink() or path.is_junction() or not path.is_file() or path.stat().st_nlink != 1:
         raise ValueError("试画文件不存在或为链接。请从原始试画目录重新选择。")
     return path
 
@@ -117,7 +117,7 @@ def _seal(payload, code):
     return hmac.new(code.encode("ascii"), text.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def _record_sample(plan, folder, code, owner, origin=""):
+def _record_sample(plan, folder, code, owner, origin="", *, design=None, review=None):
     hashes = {p.name: _stamp(p) for p in folder.iterdir()}
     if hashes.keys() - SAMPLE_NAMES:
         raise ValueError("出现意外试画文件，请重新试画。")
@@ -131,6 +131,14 @@ def _record_sample(plan, folder, code, owner, origin=""):
         "created": datetime.now().astimezone().isoformat(timespec="seconds"),
         "sample_id": secrets.token_hex(16),
     }
+    if design is not None:
+        if hashes[SAMPLE_DXF] != review["sha256"]:
+            raise ValueError("复读后试画 DXF 已变化，请重新试画。")
+        payload.update(design_id=design.design_id, inputs=design.inputs, dxf_review=review)
+        if design.knowledge_id:
+            payload.update(knowledge_id=design.knowledge_id, colors=plan.colors)
+            if design.standards_only:
+                payload["standards_only"] = True
     _dump(folder / RECEIPT, {**payload, "check": _seal(payload, code)})
 
 
@@ -140,6 +148,19 @@ def _reviewer(name):
     ):
         raise ValueError("请填写实际核对试画的确认人。")
     return name.strip()
+
+
+def _check_knowledge(output, knowledge_id, standards_only=False):
+    from .knowledge import load_knowledge
+
+    book = load_knowledge(output)
+    if not knowledge_id:
+        if book.for_design(False):
+            raise ValueError("项目有已采用的规范，请载入设计知识重新预览并试画。")
+        return
+    current = book.for_design(not standards_only)
+    if not current or current.digest != knowledge_id:
+        raise ValueError("已采用的设计知识发生变化，请重新预览并试画。")
 
 
 def sample_record(plan, folder):
@@ -177,7 +198,7 @@ def verify_sample_files(plan, folder, payload):
             raise ValueError(f"试画文件 {filename} 已变化，原确认失效，请重新试画。")
 
 
-def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None):
+def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None, resolve_input=None):
     if confirmed is not True:
         raise ValueError("请先由使用者核对并明确认可试画。")
     name = _reviewer(reviewer)
@@ -204,6 +225,13 @@ def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None):
             raise ValueError("无法核对原始需求书。请恢复文件或重新试画。") from exc
         if not current.brief.ready or current.brief.digest != plan.brief.digest:
             raise ValueError("原始需求书在试画后发生变化，请按最新内容重新试画。")
+    if "inputs" in payload:
+        from .sources import check_inputs
+
+        check_inputs(payload["inputs"], resolve_input)
+        _check_knowledge(folder.parent, payload.get("knowledge_id", ""), payload.get("standards_only", False))
+        if "knowledge_id" in payload:
+            plan.colors = payload["colors"]
     verify_sample_files(plan, folder, payload)
     return {
         "reviewer": name,
@@ -212,6 +240,8 @@ def _validated(plan, folder, code, reviewer, confirmed, resolve_origin=None):
         "sample_created": payload["created"],
         "sample_hash": _stamp(file),
         "brief_id": plan.brief.digest,
+        **({"design_id": payload["design_id"]} if "inputs" in payload else {}),
+        **({"knowledge_id": payload["knowledge_id"]} if "knowledge_id" in payload else {}),
     }
 
 
@@ -272,15 +302,128 @@ def make_sample(
         with_dwg = native.ready()
     if type(with_dwg) is not bool:
         raise ValueError("请明确是否生成 DWG 试画。")
+    return _write_sample(plan, selection, output, with_dwg, origin, source_form, progress)
+
+
+def draw_design_sample(
+    reference,
+    materials,
+    text,
+    design_id,
+    output,
+    *,
+    owner="",
+    items=None,
+    knowledge=None,
+    resolve_input=None,
+    progress=lambda _: None,
+) -> Job:
+    """按此次预览重新读取全部来源。入口可延迟创建输出目录，并在写入后再次检查授权文件。"""
+    from .sources import check_inputs, preview_design_sources
+
+    design = preview_design_sources(reference, materials, text, items=items, knowledge=knowledge)
+    if design_id != design.design_id:
+        raise ValueError("参考图、用料或要求与预览不符，请重新预览并核对。")
+    plan = design.plan
+    plan.brief.require()
+    if not owner:
+        if len(plan.units) != 1:
+            raise ValueError("有多个可试画构件，请按预览中的编号选择一个。")
+        owner = plan.units[0].key
+    selection = plan.sample(owner)
+    if resolve_input is None:
+        paths = {p.name: p for p in (Path(reference), Path(materials))}
+
+        def resolve_input(name, suffixes):
+            return paths[name]
+
+    check_inputs(design.inputs, resolve_input)
+    output = output() if callable(output) else output
+    _check_knowledge(output, design.knowledge_id, design.standards_only)
+    return _write_sample(
+        plan,
+        selection,
+        output,
+        False,
+        "",
+        None,
+        progress,
+        design=design,
+        resolve_input=resolve_input,
+    )
+
+
+def _write_sample(
+    plan, selection, output, with_dwg, origin, source_form, progress, *, design=None, resolve_input=None
+):
+    owner = selection.units[0].key
+    review = None
     with stage(output, "局部试画") as (folder, dest):
         _forms(plan, folder)
         audit = _make(selection, folder, progress, partial=True, with_dwg=with_dwg)
+        if design is not None:
+            from .sample_review import refine_staged_sample
+
+            progress("审查试画，按方案补齐缺失的标注")
+            initial = refine_staged_sample(selection, folder / SAMPLE_DXF)
         progress("生成校样，等待使用者核对")
         code = f"{secrets.randbelow(100000000):08d}"
         proof(selection, folder / SAMPLE_PDF, code=code[:4] + " " + code[4:])
         _check_current(source_form, plan)
-        _record_sample(plan, folder, code, owner, origin)
-    return _job(dest, "待确认", selection, owner, audit)
+        if design is not None:
+            from .sample_review import review_sample_dxf
+            from .sources import check_inputs
+
+            progress("复读局部 DXF 的视图、标注、轮廓和柜体实体")
+            review = review_sample_dxf(selection, folder / SAMPLE_DXF)
+            review.update(initial)
+            if not initial["restored_dimensions"] and initial["first_sha256"] != review["sha256"]:
+                raise ValueError("试画在审查后发生变化，请重新生成。")
+            check_inputs(design.inputs, resolve_input)
+            _check_knowledge(output, design.knowledge_id, design.standards_only)
+        _record_sample(plan, folder, code, owner, origin, design=design, review=review)
+    job = _job(dest, "待确认", selection, owner, audit)
+    return replace(job, verification=review) if review else job
+
+
+def recheck_design_sample(reference, materials, text, design_id, folder, *, knowledge=None, items=None):
+    """重新读资料和校样，不读取 PDF 内容、不代替人工验码。"""
+    from .inspection import _load_dxf, read_dxf_contours
+    from .sample_review import review_sample_dxf
+    from .sources import preview_design_sources
+
+    design = preview_design_sources(reference, materials, text, knowledge=knowledge, items=items)
+    if design.design_id != design_id:
+        raise ValueError("本次资料和预览不同，请重新预览。")
+    plan = design.plan
+    plan.brief.require()
+    folder = Path(folder)
+    receipt = sample_record(plan, folder)
+    if (receipt.get("design_id") != design_id or receipt.get("inputs") != design.inputs
+            or receipt.get("knowledge_id", "") != design.knowledge_id):
+        raise ValueError("试画与资料版本不一致。")
+    verify_sample_files(plan, folder, receipt)
+    scope = plan.sample(receipt["owner"])
+    dxf = folder / SAMPLE_DXF
+    review = review_sample_dxf(scope, dxf)
+    if review["sha256"] != receipt["files"][SAMPLE_DXF]:
+        raise ValueError("试画的图纸已变化。")
+    formulas, doc = _load_dxf(dxf)
+    measured = read_dxf_contours(doc)
+    by_code = {p.code: p for p in measured.parts}
+    rows = [
+        {"code": part.code, "name": part.name, "formula_mm": part.size, "quantity": part.quantity,
+         "measured_mm": by_code[part.code].size, "measured_count": by_code[part.code].quantity}
+        for part in formulas.parts
+    ]
+    verify_sample_files(plan, folder, receipt)
+    _check_knowledge(folder.parent, design.knowledge_id, design.standards_only)
+    for role, file in (("reference", reference), ("materials", materials)):
+        if design.inputs[role]["sha256"] != _stamp(Path(file)):
+            raise ValueError("复核过程中输入资料已变化。")
+    return {"sample": folder.name, "owner": receipt["owner"], "design_id": design_id,
+            "brief_id": plan.brief.digest, "verification": review, "parts": rows,
+            "phase": "待确认", "action": "请本人查看校样。此次复核不含整套图、DWG 或人工验码。"}
 
 
 def deliver(
@@ -292,6 +435,7 @@ def deliver(
     reviewer,
     confirmed=False,
     resolve_origin=None,
+    resolve_input=None,
     source_form=None,
     progress=lambda _: None,
 ) -> Job:
@@ -299,7 +443,7 @@ def deliver(
     plan = plan_house(payload)
     plan.brief.require()
     _check_current(source_form, plan)
-    approval = _validated(plan, sample_dir, code, reviewer, confirmed, resolve_origin)
+    approval = _validated(plan, sample_dir, code, reviewer, confirmed, resolve_origin, resolve_input)
     if not native.ready():
         raise ValueError("整套 DWG 出图和独立测量需要本机已授权的 AutoCAD Core Console。试画文件仍保留。")
     with stage(output, "全屋出图") as (folder, dest):
@@ -317,7 +461,7 @@ def deliver(
                 write_model(u.structure.assembly, base.with_suffix(".json"))
                 export_workbook(u.structure, base.with_suffix(".xlsx"))
         _check_current(source_form, plan)
-        if approval != _validated(plan, sample_dir, code, reviewer, confirmed, resolve_origin):
+        if approval != _validated(plan, sample_dir, code, reviewer, confirmed, resolve_origin, resolve_input):
             raise ValueError("试画文件在生成期间发生变化，请重新核对。")
         phase = "双路一致，待 AI 复核" if audit.matches else "双路异常，需人工核对"
         _dump(

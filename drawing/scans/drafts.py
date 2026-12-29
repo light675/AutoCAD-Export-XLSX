@@ -5,13 +5,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from drawing.files import publish_copy
+from drawing.files import checksum, publish_copy
 
 from .review import EDITABLE, Review, check_evidence, validate_included
 from .types import MAX_TOTAL_BOXES
@@ -34,9 +33,7 @@ class Session:
 def _images(review):
     result = {}
     for n in review.pages:
-        path = review.image(n)
-        with path.open("rb") as f:
-            result[str(n)] = hashlib.file_digest(f, "sha256").hexdigest()
+        result[str(n)] = checksum(review.image(n))
     return result
 
 
@@ -85,9 +82,8 @@ def save_session(session: Session) -> Path:
     if len(review.lines) > MAX_TOTAL_BOXES:
         raise ValueError("定位行过多，请分批复核。")
     base = review.directory / "review.json"
-    with base.open("rb") as file:
-        if hashlib.file_digest(file, "sha256").hexdigest() != review.digest:
-            raise ValueError("原始识别记录已改变，无法保存关联进度。")
+    if checksum(base) != review.digest:
+        raise ValueError("原始识别记录已改变，无法保存关联进度。")
     extra = [r for key, r in review.lines.items() if key not in review.base_keys]
     check_evidence(extra, review.pages)
     data = {

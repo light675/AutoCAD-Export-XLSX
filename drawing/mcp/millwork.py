@@ -17,12 +17,21 @@ from drawing.millwork.inspection import inspect_pair
 from drawing.millwork.plan import plan_house
 from drawing.millwork.workflow import BRIEF, deliver, make_sample, review_pair, stage
 
+from .design import register_design
 from .intake import brief_summary, register_intake
 from .workspace import Workspace
 
 GUIDE = """你是全屋木作需求访谈助手。先调用 millwork_fields，区分使用者明示、待确认和缺失的参数。
 按项目、墙面、护墙板、门套、柜体、固定避让区整理需求。只把使用者明确提供或已确认的事实写入对应字段。
 单位默认毫米。墙面以面向墙体的左下角为原点。编号可提议，尺寸、材料、工艺、铰链、净空和复尺状态不得猜测。
+提供参考图和构件材料表时，若有详情权限先用 preview_design_sources 合并资料。逐页核对来源、忽略范围及冲突。
+允许使用经验时，先按构件类别、房间和材质用 search_design_knowledge 查询，在预览与试画时都传 use_knowledge=true。
+只把已采用的做法用于适用范围，不能覆盖现场事实。图片或单页 PDF 可用 preview_reference_image 查看外观，不以像素估计尺寸。
+资料有误或缺项时追问并重新预览。资料齐备时用相同输入和 design_id 调用 draw_design_sample，避免丢失来源关联。
+再用 recheck_design_sample 独立核对原件和局部试画，必要时用 preview_drawing 放大。停下等用户本人看校样。
+只汇报 verification 实测的局部 DXF 范围。不可把局部复读当作整套图或 DWG 核验。
+已有图纸使用 review_drawing 审查。仅在允许写出时用 complete_drawing 补标，新副本要重新审查。
+非标草图先查 sketch_actions，按用户指定的几何要求用 draw_sketch 生成独立草案，可用 previous_drawing 找回上版。
 可用 preview_brief_text 校验用户原话和字段提取，同一行有多个对象时需保留其编号。请逐项核查遗漏和待确认标志。
 若 omitted_count 大于零，先按 omitted_objects 询问用户是否需要这些对象。请勿仅凭其余资料齐全就继续试画。
 每次只追问会影响下一步的关键问题。用 check_brief 复查，参照 next_questions 沟通。确认后 write_brief 可以先保存不完整的草稿。
@@ -39,6 +48,7 @@ GUIDE = """你是全屋木作需求访谈助手。先调用 millwork_fields，�
 
 def register(server, expose, workspace: Workspace):
     register_intake(expose)
+    register_design(expose, workspace)
 
     @server.prompt(name="millwork_interview", title="全屋木作需求访谈")
     def interview(request: str = "") -> str:
@@ -139,6 +149,7 @@ def register(server, expose, workspace: Workspace):
             reviewer=reviewer,
             confirmed=confirmed,
             resolve_origin=workspace.brief,
+            resolve_input=workspace.source if workspace.share_details else None,
         )
         return {**result.summary(), "action": "用 measure_dwg 独立测量成品，再按板号提交 AI 复核。"}
 

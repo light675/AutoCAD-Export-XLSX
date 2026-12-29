@@ -11,16 +11,16 @@ from pathlib import Path
 
 from pydantic import StrictBool
 
-from drawing.api.documents import analyze, export_document
-from drawing.api.schema import CABINET, REFERENCES, TABLE, project_from
-from drawing.cabinet.checks import check_assembly
-from drawing.cabinet.exchange import read_model
+from drawing.assemblies import MODEL_UNITS, check_model, model_summary
 from drawing.cad_query import CadReader
+from drawing.contracts.formats import CABINET, REFERENCES, TABLE
+from drawing.contracts.project import project_from
+from drawing.documents import analyze, export_document
 from drawing.dwg import _fingerprint
 from drawing.millwork.workflow import stage
 from drawing.naming.provider import safe_rows
 from drawing.naming.save import write_names
-from drawing.naming.source import inspect_table
+from drawing.naming.source import read_previewed_table
 from drawing.naming.suggest import plan_names
 from drawing.revisions.catalog import Entry
 from drawing.revisions.match import compare_documents
@@ -163,9 +163,9 @@ def register(server, expose, workspace: Workspace):
     @expose("三维柜体装配检查")
     def check_cabinet(filename: str, unit: str = "mm", offset: int = 0, limit: int = 25) -> dict:
         """读取板件坐标、JSON 模型或真实三维 CAD 实体。检查碰撞、边界、支承、柜门和开合扫掠。"""
-        if unit not in ("mm", "cm", "m", "in"):
+        if unit not in MODEL_UNITS:
             raise ValueError("请选择 mm、cm、m 或 in。")
-        report = check_assembly(read_model(workspace.source(filename, CABINET), unit=unit))
+        report = check_model(workspace.source(filename, CABINET), unit=unit)
         issues = [
             asdict(i)
             if verbose
@@ -173,9 +173,7 @@ def register(server, expose, workspace: Workspace):
             for i in _page(report.findings, offset, limit)
         ]
         return {
-            "panels": len(report.assembly.panels),
-            "inferred": report.assembly.inferred,
-            "contacts": len(report.joints),
+            **model_summary(report),
             "issues": issues,
             "total": len(report.findings),
             "doors": dict(Counter(t.status for t in report.travel)),
@@ -269,9 +267,7 @@ def register(server, expose, workspace: Workspace):
         """用户确认后传入 preview_names 返回的文档 ID 及行 ID 到名称的映射。只补空白，回读副本。"""
         if confirmed is not True:
             raise ValueError("请先确认本次补名清单。")
-        source = inspect_table(workspace.source(filename, TABLE))
-        if source.digest != document_id:
-            raise ValueError("文件已变化，请重新查看缺名行。")
+        source = read_previewed_table(workspace.source(filename, TABLE), document_id)
         with stage(workspace.outputs(create=True), "名称补充") as (folder, dest):
             file = write_names(source, changes, folder / ("补名副本" + source.path.suffix))
         return {"folder": dest.name, "file": file.name, "approved": len(changes)}

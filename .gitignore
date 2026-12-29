@@ -26,6 +26,7 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+/.phase1-cache/
 venv/
 .idea/
 .vscode/
@@ -41,6 +42,10 @@ dist/
 *.ico
 company.json
 !docs/desktop-workbench.png
+!docs/desktop-studio.png
+!docs/studio-cabinet.png
+!docs/studio-proof.png
+!docs/studio-delivery.png
 !docs/desktop-review.png
 !docs/desktop-quote.png
 !docs/desktop-overview.png
@@ -83,3 +88,9 @@ local-config.json
 !docs/wood-checks.png
 !docs/wood-3d.png
 !docs/wood-questions.png
+
+# 本机应用、内部验收记录和性能测量
+/本机/
+/docs/phase[1-3]-*.md
+/docs/deepseek-acceptance-*.md
+/docs/studio-benchmark.md

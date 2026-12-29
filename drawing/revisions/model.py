@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from drawing.naming.source import checksum
+from drawing.files import checksum
 
 if TYPE_CHECKING:
     from .catalog import Entry

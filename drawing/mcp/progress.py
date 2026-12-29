@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import asdict
 
-from drawing.api.schema import decode, encode
+from drawing.contracts.codec import decode, encode
 from drawing.millwork.evidence import _clean, audit_id, validate_notes
 from drawing.millwork.inspection import Audit
 from drawing.millwork.workflow import stage

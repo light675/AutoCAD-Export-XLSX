@@ -22,12 +22,13 @@ if __name__ == "__main__":
         sys.exit(stdio_main(sys.argv[2:] if sys.argv[1:2] == ["--mcp"] else sys.argv[1:]))
 
 from PySide6.QtCore import QLibraryInfo, QStandardPaths, Qt, QTimer, QTranslator
-from PySide6.QtGui import QFontMetrics
+from PySide6.QtGui import QFontMetrics, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QFileDialog,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QSizePolicy,
@@ -41,6 +42,8 @@ from desktop_models import APP_TITLE, DEMO_NAME, VERSION, read_profile, save_pro
 from desktop_results import Results
 from desktop_style import STYLE, button, frame, label, layout, scroll_panel
 from desktop_visuals import GREEN, MUTED, app_icon, brand, icon
+from drawing.ui.studio import Studio
+from drawing.ui.studio_style import STYLE as STUDIO_STYLE
 
 
 def app_folder():
@@ -56,13 +59,16 @@ def help_dialog(owner):
 
 
 class Window(QMainWindow):
+    # 0 至 8 保留既有组件的页码，侧栏只提供设计对话与表格导出两个一级入口。
+    STUDIO = 9
+
     def __init__(self, output=None, profile=None, *, load_company=True):
         super().__init__()
-        self.setWindowTitle(APP_TITLE + "  ·  智能图纸解析")
+        self.setWindowTitle(APP_TITLE + "  ·  AI 对话与 DXF 导出")
         self.setMinimumSize(790, 420)
         self.setAcceptDrops(True)
         screen = QApplication.primaryScreen().availableGeometry()
-        self.resize(min(1190, screen.width() - 40), min(820, screen.height() - 48))
+        self.resize(min(1250, screen.width() - 40), min(840, screen.height() - 48))
         self.output = Path(output) if output else app_folder() / "导出结果"
         self.profile = (
             Path(profile)
@@ -83,7 +89,7 @@ class Window(QMainWindow):
         self.setCentralWidget(base)
         root = layout(base, gap=0)
         self.sidebar = frame("sidebar")
-        self.sidebar.setFixedWidth(194)
+        self.sidebar.setFixedWidth(215)
         root.addWidget(self.sidebar)
         self.pages = QStackedWidget()
         root.addWidget(self.pages, 1)
@@ -95,48 +101,53 @@ class Window(QMainWindow):
         logo.addWidget(mark)
         brand_text = layout(vertical=True, gap=1)
         brand_text.addWidget(label(APP_TITLE, "brand"))
-        brand_text.addWidget(label("CAD · OCR · 3D", "brandSub"))
+        brand_text.addWidget(label("木作设计助手", "brandSub"))
         logo.addLayout(brand_text)
         logo.addStretch()
         nav.addLayout(logo)
         nav.addSpacing(15)
         self.group = QButtonGroup(self)
         self.nav = []
-        for i, (title, glyph) in enumerate(
-            [
-                ("导出工作台", "home"),
-                ("核查结果", "checks"),
-                ("导出设置", "settings"),
-                ("三维柜体", "cube"),
-                ("智能补名", "rename"),
-                ("客户报价", "sheet"),
-                ("版本对照", "compare"),
-                ("全屋出图", "house"),
-                ("DXF 校订", "rename"),
-            ]
-        ):
+        for i, title, glyph in ((self.STUDIO, "AI 对话", "chat"), (0, "DXF 导出", "sheet")):
             item = button(
                 "  " + title, lambda checked=False, i=i: self.show_page(i), "nav", glyph, color="#CEEEE6"
             )
             item.setCheckable(True)
             self.group.addButton(item, i)
             self.nav.append(item)
-            if i != 2:
-                nav.addWidget(item)
-        nav.addWidget(self.nav[2])
-        nav.addStretch()
-        self.help_button = button("  使用说明", lambda: help_dialog(self), "nav", "help", color="#C2DBD6")
+            nav.addWidget(item)
+        nav.addSpacing(5)
+        self.studio = Studio(self)
+        nav.addWidget(self.studio.shelf, 1)
+        self.export_space = QWidget()
+        self.export_space.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        nav.addWidget(self.export_space, 1)
+        self.tools = button("  更多工具", style="sideAction", glyph="tools", color="#C2DBD6")
+        menu = QMenu(self.tools)
+        self.tool_actions = {}
+        for index, title, glyph in [
+            (1, "核查结果", "checks"), (2, "导出设置", "settings"),
+            (4, "智能补名", "rename"), (5, "客户报价", "sheet"), (6, "版本对照", "compare"),
+            (3, "三维柜体", "cube"), (7, "全屋出图", "house"), (8, "DXF 校订", "rename"),
+        ]:
+            if index == 3:
+                menu.addSeparator()
+            action = menu.addAction(icon(glyph), title)
+            action.triggered.connect(lambda checked=False, i=index: self.show_page(i))
+            self.tool_actions[index] = action
+        self.tools.setMenu(menu)
+        nav.addWidget(self.tools)
+        self.help_button = button("  使用说明", lambda: help_dialog(self), "sideAction", "help", color="#C2DBD6")
         nav.addWidget(self.help_button)
         line = frame("line")
         line.setStyleSheet("background:#345B56;")
         nav.addWidget(line)
         status = layout(margin=(11, 12, 0, 0), gap=7)
-        lock = label()
-        lock.setPixmap(icon("lock", "#85CAB5").pixmap(16, 16))
-        status.addWidget(lock)
-        self.network_label = label("默认离线处理", "navSmall")
-        status.addWidget(self.network_label)
-        status.addStretch()
+        self.network_icon = label()
+        status.addWidget(self.network_icon)
+        self.network_label = label("本机文件", "navSmall")
+        self.network_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        status.addWidget(self.network_label, 1)
         nav.addLayout(status)
         version = layout(margin=(12, 2, 0, 4))
         version.addWidget(label(f"v{VERSION}   ·   light675", "navSmall"))
@@ -148,7 +159,7 @@ class Window(QMainWindow):
         self.work_scroll, body = scroll_panel()
         whole.addWidget(self.work_scroll, 1)
         heading = layout(gap=4)
-        heading.addWidget(label("导出工作台", "heading"))
+        heading.addWidget(label("DXF 导出", "heading"))
         heading.addStretch()
         self.active_settings = label("", "small")
         heading.addWidget(self.active_settings)
@@ -159,7 +170,7 @@ class Window(QMainWindow):
         self.options = button("导出设置", lambda: self.show_page(2), "flat", "settings")
         heading.addWidget(self.options)
         body.addLayout(heading)
-        self.subtitle = label("添加图纸并填写抬头信息，导出时自动检查版本、尺寸与数量。", "note", wrap=True)
+        self.subtitle = label("", "note", wrap=True)
         body.addWidget(self.subtitle)
         self.sources = Sources()
         body.addWidget(self.sources)
@@ -170,14 +181,17 @@ class Window(QMainWindow):
         self.results = Results(
             lambda: self.show_page(0), self.open_cabinet, self.resume_review, self.open_offer
         )
-        self.settings.api.changed.connect(self.network_label.setText)
+        self.api_status = ""
+        self.settings.api.changed.connect(self.update_network)
+        self.studio.network_changed.connect(self.update_network)
+        self.update_network()
         self.cabinet = None
         self.naming = None
         self.offers = None
         self.comparison = None
         self.wood = None
         self.correction = None
-        for page in [work, self.results, self.settings.page, *(QWidget() for _ in range(len(self.nav) - 3))]:
+        for page in [work, self.results, self.settings.page, *(QWidget() for _ in range(6)), self.studio]:
             self.pages.addWidget(page)
 
         foot = frame("footer")
@@ -217,7 +231,8 @@ class Window(QMainWindow):
         self.sources.gallery.clicked.connect(self.show_examples)
         self.sources.changed.connect(self.sources_changed)
         self.sources_changed()
-        self.show_page(0)
+        self.show_page(self.STUDIO)
+        self.shortcut = QShortcut(QKeySequence("Ctrl+N"), self, self.studio.new_chat)
         try:
             if load_company:
                 self.details.load(read_profile(self.profile))
@@ -232,7 +247,22 @@ class Window(QMainWindow):
         placeholder.deleteLater()
         self.pages.insertWidget(index, page)
 
+    def update_network(self, status=None):
+        if status is not None:
+            self.api_status = status if status.startswith("API") else ""
+        model = self.studio.config
+        state = ("本机模型" if model.local else "外部模型") if model else ""
+        caption = " · ".join(filter(None, (state, self.api_status))) or "本机文件"
+        self.network_label.setToolTip(caption)
+        self.network_label.setText(state + " · API" if state and self.api_status else caption)
+        if model and not model.local:
+            self.network_icon.setPixmap(icon("settings", "#F9D294").pixmap(16, 16))
+        else:
+            self.network_icon.setPixmap(icon("lock", "#85CAB5").pixmap(16, 16))
+
     def show_page(self, index):
+        if (self.jobs.active and index != 0) or (self.studio.busy and index != self.STUDIO):
+            return
         if index == 3 and self.cabinet is None:
             from drawing.ui.cabinet_page import CabinetPage
 
@@ -266,7 +296,12 @@ class Window(QMainWindow):
         self.pages.setCurrentIndex(index)
         if index == 7:
             QTimer.singleShot(0, self.wood.update_path)
-        self.nav[index].setChecked(True)
+        chat = index == self.STUDIO
+        self.nav[0 if index in (3, 7, 8, self.STUDIO) else 1].setChecked(True)
+        self.studio.shelf.setVisible(chat)
+        self.export_space.setVisible(not chat)
+        if chat:
+            QTimer.singleShot(0, self.studio.composer.prompt.setFocus)
         if index == 0:
             self.active_settings.setText(self.settings.summary())
             QTimer.singleShot(0, self.update_folder)
@@ -280,7 +315,7 @@ class Window(QMainWindow):
         from drawing.scans.drafts import load_session
         from drawing.ui.scan_review import show_review
 
-        if isinstance(selected, (str, Path)):
+        if isinstance(selected, str | Path):
             path = Path(selected)
         else:
             name, _ = QFileDialog.getOpenFileName(
@@ -339,17 +374,10 @@ class Window(QMainWindow):
             compact = self.height() < 665
             self.nav_layout.setContentsMargins(*((10, 11, 10, 8) if compact else (15, 25, 15, 20)))
             self.nav_layout.setSpacing(3 if compact else 6)
-            for control in (*self.nav, self.help_button):
-                control.setStyleSheet(
-                    "min-height:25px"
-                    if self.height() < 475
-                    else "min-height:31px"
-                    if self.height() < 530
-                    else "min-height:36px"
-                    if compact
-                    else ""
-                )
-            self.sidebar.setFixedWidth(166 if self.width() < 1050 else 194)
+            for control in self.nav:
+                control.setFixedHeight(38 if compact else 46)
+            self.sidebar.setFixedWidth(169 if self.width() < 1050 else 215)
+            self.studio.history_title.setVisible(self.height() >= 510)
             self.active_settings.setVisible(self.width() >= 1040)
             self.sources.picture.setVisible(self.width() >= 880)
             self.results.set_compact(self.height() < 590)
@@ -384,12 +412,16 @@ class Window(QMainWindow):
         self.subtitle.setText(
             "本批次所有文件使用同一份抬头资料。不同客户请分批导出。"
             if count > 1
-            else "添加图纸并填写抬头信息，导出时自动检查版本、尺寸与数量。"
+            else "选择图纸，导出 Excel。公司和客户资料可留空，导出前会检查版本、尺寸与数量。"
         )
         QTimer.singleShot(0, self.update_folder)
 
     def dragEnterEvent(self, event):
         if not self.jobs.active and event.mimeData().hasUrls():
+            if self.pages.currentIndex() == self.STUDIO:
+                if not self.studio.busy and all(url.isLocalFile() for url in event.mimeData().urls()):
+                    event.acceptProposedAction()
+                return
             event.acceptProposedAction()
             if self.pages.currentIndex() in (3, 4, 5, 6, 7, 8):
                 return
@@ -407,7 +439,7 @@ class Window(QMainWindow):
 
     def dropEvent(self, event):
         self.zone_over(False)
-        if not self.jobs.active:
+        if not self.jobs.active and not self.studio.busy:
             paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
             if (
                 len(paths) == 1
@@ -415,6 +447,14 @@ class Window(QMainWindow):
                 and paths[0].lower().endswith(".json")
             ):
                 self.resume_review(paths[0])
+            elif self.pages.currentIndex() == self.STUDIO and paths and not (
+                len(paths) == 1 and Path(paths[0]).suffix.lower() == ".docx"
+            ):
+                if len(paths) == 1 and Path(paths[0]).suffix.lower() == ".json":
+                    self.studio.notify("对话不接收 JSON。导入需求书请从「更多工具」打开「全屋出图」。")
+                elif self.studio.attach(paths):
+                    event.acceptProposedAction()
+                return
             elif paths and self.pages.currentIndex() == 8:
                 self.correction.dropEvent(event)
             elif paths and (
@@ -438,8 +478,9 @@ class Window(QMainWindow):
             event.acceptProposedAction()
 
     def start(self):
-        if self.jobs.active or not self.sources.files:
+        if self.jobs.active or self.studio.busy or not self.sources.files:
             return
+        self.show_page(0)
         try:
             project = self.settings.project(self.details)
         except ValueError as exc:
@@ -469,8 +510,8 @@ class Window(QMainWindow):
         self.details.setEnabled(not state)
         self.options.setEnabled(not state)
         self.scanner.setEnabled(not state)
-        for item in self.nav[1:]:
-            item.setEnabled(not state)
+        self.nav[0].setEnabled(not state)
+        self.tools.setEnabled(not state)
         for widget in (self.run_button, self.output_panel):
             widget.setVisible(not state)
         for widget in (self.running, self.cancel_button):
@@ -537,6 +578,9 @@ class Window(QMainWindow):
             self.jobs.cancel()
 
     def closeEvent(self, event):
+        if not self.studio.close_requested():
+            event.ignore()
+            return
         if self.jobs.active:
             self.cancel()
         if self.jobs.active:
@@ -561,6 +605,7 @@ class Window(QMainWindow):
         if self.comparison:
             self.comparison.reader.stop()
         self.settings.api.stop()
+        self.studio.config = None
         event.accept()
 
 
@@ -573,7 +618,7 @@ def make_app(argv=None):
     if app.translator.load("qtbase_zh_CN", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
         app.installTranslator(app.translator)
     app.setStyle("Fusion")
-    app.setStyleSheet(STYLE)
+    app.setStyleSheet(STYLE + STUDIO_STYLE)
     app.setWindowIcon(app_icon())
     return app
 
@@ -588,6 +633,7 @@ def self_test(app, args):
     except OSError:
         return 2
     window = Window(root / "导出结果", root / "company.json", load_company=False)
+    window.show_page(0)
     window.setAttribute(Qt.WA_DontShowOnScreen)
     window.show()
     if args[1:]:
@@ -654,6 +700,8 @@ def main(argv=None):
     if args[:1] == ["--self-test"]:
         return self_test(app, args[1:])
     window = Window()
+    if args:
+        window.show_page(0)
     window.show()
     if args:
         QTimer.singleShot(0, lambda: window.sources.add_paths(args))

@@ -84,7 +84,7 @@ def checked_feedback(audit: Audit, data) -> Review:
 def read_feedback(path):
     from pathlib import Path
 
-    from drawing.api.schema import decode
+    from drawing.contracts.codec import decode
 
     file = Path(path)
     if file.is_symlink() or file.is_junction() or not file.is_file() or file.suffix.lower() != ".json":

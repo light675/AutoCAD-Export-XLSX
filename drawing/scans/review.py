@@ -178,8 +178,8 @@ class Review:
 
     def export(self, target: Path, rows: list[dict], project, source: str) -> Path:
         from csv_to_quote_xlsx import create_workbook
-        from desktop_checks import check_tables
         from desktop_models import Project
+        from drawing.conversion.checks import check_tables
         from export_factory_csv import ExportTables, add_issue
 
         if not rows:

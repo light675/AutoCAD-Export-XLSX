@@ -9,6 +9,7 @@ import base64
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +18,61 @@ from drawing import dwg
 from drawing.api import analyze
 from drawing.api.schema import Invalid, save_file
 from export_cli import find_files
+
+
+@contextmanager
+def _windows_lock(directory):
+    """给测试自己创建的目录保留一个不能共享删除的 Windows 句柄。"""
+    import ctypes as ct
+    from ctypes import wintypes as win
+
+    system = ct.WinDLL("kernel32", use_last_error=True)
+    open_dir = system.CreateFileW
+    open_dir.argtypes = [win.LPCWSTR, win.DWORD, win.DWORD, win.LPVOID, win.DWORD, win.DWORD, win.HANDLE]
+    open_dir.restype = win.HANDLE
+    system.CloseHandle.argtypes = [win.HANDLE]
+    handle = open_dir(str(directory), 0x80000000, 3, None, 3, 0x02000000, None)
+    if handle == win.HANDLE(-1).value:
+        raise ct.WinError(ct.get_last_error())
+    try:
+        yield
+    finally:
+        system.CloseHandle(handle)
+
+
+@unittest.skipUnless(os.name == "nt", "需要 Windows 目录句柄")
+class CadProfileCleanup(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.lock = self.root / "profile" / "Temp"
+        self.lock.mkdir(parents=True)
+        (self.root / "model.dxf").write_bytes(b"fixture")
+        (self.root / "profile" / "test.log").write_bytes(b"log")
+
+    def test_only_locked_empty_profile_remains_and_drawing_is_removed(self):
+        from drawing.process import _finish_cad_work
+
+        with _windows_lock(self.lock):
+            _finish_cad_work(self.temp)
+            self.assertEqual(set(self.root.rglob("*")), {self.lock.parent, self.lock})
+
+    def test_file_in_use_is_not_treated_as_empty_profile(self):
+        from drawing.process import _finish_cad_work
+
+        with (self.lock / "fixture.dwg").open("wb") as stream:
+            stream.write(b"test")
+            with self.assertRaises(PermissionError):
+                _finish_cad_work(self.temp)
+
+    def test_other_locked_folder_still_fails(self):
+        from drawing.process import _finish_cad_work
+
+        other = self.root / "other"
+        other.mkdir()
+        with _windows_lock(other), self.assertRaises(PermissionError):
+            _finish_cad_work(self.temp)
 
 
 class ReadDwg(unittest.TestCase):

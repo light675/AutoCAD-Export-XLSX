@@ -129,13 +129,13 @@ def _report(plan, compiled, digest, name):
 def store_copy(plan: Plan, approved: dict[str, str], folder: Path, progress=lambda _: None):
     origin = plan.source.path
     folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
     progress("检查原件指纹和已选改动")
     if file_hash(origin) != plan.source.digest:
         raise ValueError("原图在预览后已修改，请重新分析。")
     if plan.reference and file_hash(plan.reference) != plan.reference_digest:
         raise ValueError("参考明细在分析后已变化，请重新分析。")
     compiled = compile_plan(plan, approved)
+    folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder, prefix=".cad-review-", ignore_cleanup_errors=True) as root:
         stage = Path(root) / "copy"
         stage.mkdir()
@@ -144,10 +144,6 @@ def store_copy(plan: Plan, approved: dict[str, str], folder: Path, progress=lamb
         copy_checked(origin, out, compiled.changes)
         progress("使用独立 DXF 读取器回读并复核尺寸、数量和图层")
         verify(plan, compiled, out)
-        if file_hash(origin) != plan.source.digest:
-            raise ValueError("保存期间原件已改变，已放弃副本。")
-        if plan.reference and file_hash(plan.reference) != plan.reference_digest:
-            raise ValueError("参考明细在保存时发生变化。")
         digest = file_hash(out)
         progress("写入校订清单及核验记录")
         audit_book(plan, compiled, stage / "校订清单.xlsx", digest)
@@ -155,6 +151,11 @@ def store_copy(plan: Plan, approved: dict[str, str], folder: Path, progress=lamb
             json.dumps(_report(plan, compiled, digest, out.name), ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        # 核验记录生成期间也可能发生外部修改，提交整个目录前再复核一次。
+        if file_hash(origin) != plan.source.digest:
+            raise ValueError("保存期间原件已改变，已放弃副本。")
+        if plan.reference and file_hash(plan.reference) != plan.reference_digest:
+            raise ValueError("参考明细在保存时发生变化。")
         for i in range(1, 10000):
             target = folder / (origin.stem[:64] + "_校订结果" + (f"_{i}" if i > 1 else ""))
             if target.exists():

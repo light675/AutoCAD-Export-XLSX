@@ -14,7 +14,9 @@ from cutlist_parser import parse_block_cutlist
 
 from .frames import Frames, normalize_handle
 from .neighbors import Neighbors
-from .source import Source, as_item, checksum, inspect_table
+from .reference import known_reference
+from .reference import reference_rows as reference_rows
+from .source import Source, inspect_table
 from .terms import ALIASES, terms
 from .types import Item, Suggestion, checked_name
 
@@ -219,17 +221,6 @@ def suggest(rows: list[Item], reference: list[Item] | None = None):
     return predictions, ambiguous
 
 
-def reference_rows(path: Path) -> list[Item]:
-    if path.suffix.casefold() in (".dxf", ".dwg"):
-        from export_factory_csv import analyze_dxf
-
-        tables = analyze_dxf(path)
-        return [
-            as_item(row, f"R{i}", path.suffix[1:].upper(), i, 0) for i, row in enumerate(tables.latest, 1)
-        ]
-    return inspect_table(path).rows
-
-
 def plan_names(path: Path, reference: Path | None = None) -> Plan:
     source = inspect_table(Path(path))
     additional = []
@@ -238,8 +229,8 @@ def plan_names(path: Path, reference: Path | None = None) -> Plan:
         if ref.samefile(source.path):
             raise ValueError("原表已自动参与匹配，无需再次指定为参考文件。")
         source.reference = ref
-        source.reference_digest = checksum(ref)
-        additional = [replace(r, from_reference=True) for r in reference_rows(ref) if not r.missing]
+        source.reference_digest, known = known_reference(ref, allow_cad=True)
+        additional = [replace(r, from_reference=True) for r in known]
         source.check_current()
     predictions, ambiguous = suggest(source.rows, additional)
     return Plan(source, predictions, ambiguous, len(additional))

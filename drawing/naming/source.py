@@ -5,12 +5,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from drawing.columns import DIMS
+from drawing.files import checksum as checksum
 from drawing.part_table import IGNORE_TITLES, TOTALS, Header, cell_text, locate, row_data
 from drawing.tabular import Sheet, read_sheets
 from quote_data import number
@@ -39,12 +39,16 @@ class Source:
             raise ValueError("原表在分析后发生了变化。请重新读取，以免把名称写入错误的行。")
 
 
-def checksum(path: Path):
-    digest = hashlib.sha256()
-    with path.open("rb") as fp:
-        for chunk in iter(lambda: fp.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+class PreviewMismatch(ValueError):
+    """当前下料表与预览时的版本不匹配。"""
+
+
+def read_previewed_table(path: Path, document_id: str) -> Source:
+    """只读核对预览身份。批准、路径检查及副本写入由调用方分别处理。"""
+    source = inspect_table(path)
+    if source.digest != document_id:
+        raise PreviewMismatch("文件已变化，请重新查看缺名行。")
+    return source
 
 
 def _positive(value, *, dim=False, quantity=False):

@@ -16,10 +16,20 @@ from drawing.millwork.fields import field_guide
 from drawing.millwork.fields import template as brief_template
 from drawing.millwork.form import load_form, save_form
 from drawing.millwork.interview import local_notes, request_notes
+from drawing.millwork.knowledge import (
+    Knowledge,
+    Rule,
+    learn_brief,
+    learn_layers,
+    load_knowledge,
+    save_knowledge,
+)
 from drawing.millwork.paired_solids import compare_solids
 from drawing.millwork.plan import plan_house
 from drawing.millwork.questions import questions as brief_questions
 from drawing.millwork.results import read_checks
+from drawing.millwork.sample_review import review_sample_dxf
+from drawing.millwork.sources import preview_design_sources
 from drawing.millwork.stock import StockOptions
 from drawing.naming.offline import LocalModel
 from drawing.naming.offline import infer as local_suggestions
@@ -32,6 +42,10 @@ from drawing.offers.delivery import export_offer, preview_offer
 from drawing.revisions.match import compare_documents
 from drawing.revisions.report import export_comparison
 from drawing.scans.types import ScanSettings
+from drawing.sketch.operations import guide as sketch_actions
+from drawing.sketch.preview import preview as preview_drawing
+from drawing.sketch.service import edit as draw_sketch
+from drawing.sketch.service import inspect as review_drawing
 
 from .documents import analyze, export_document, trial_assembly
 
@@ -77,6 +91,23 @@ __all__ = [
     "propose_changes",
     "local_notes",
     "request_notes",
+    "Knowledge",
+    "Rule",
+    "learn_brief",
+    "learn_layers",
+    "load_knowledge",
+    "save_knowledge",
+    "preview_design_sources",
+    "run_design",
+    "DesignRequest",
+    "approve_design",
+    "sketch_actions",
+    "draw_sketch",
+    "preview_drawing",
+    "review_drawing",
+    "draw_design_sample",
+    "recheck_design_sample",
+    "review_sample_dxf",
     "make_sample",
     "deliver",
     "review_pair",
@@ -91,6 +122,14 @@ __all__ = [
 
 def __getattr__(name):
     # 只在调用出图时加载 PDF 引擎，基础 DXF 解析不依赖桌面环境与 MCP。
+    if name in {"run_design", "DesignRequest"}:
+        from drawing.assistant.session import Request, run_design
+
+        return Request if name == "DesignRequest" else run_design
+    if name == "approve_design":
+        from drawing.assistant.approval import approve_design
+
+        return approve_design
     if name == "preview_stock":
         from drawing.millwork.stock_job import preview_stock
 
@@ -111,7 +150,7 @@ def __getattr__(name):
         from drawing.millwork.assistant import request_review
 
         return request_review
-    if name in {"make_sample", "deliver", "review_pair"}:
+    if name in {"make_sample", "deliver", "review_pair", "draw_design_sample", "recheck_design_sample"}:
         from drawing.millwork import workflow
 
         return getattr(workflow, name)

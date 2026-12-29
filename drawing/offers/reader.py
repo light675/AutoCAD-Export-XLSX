@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -13,6 +12,7 @@ from pathlib import Path
 
 from csv_to_quote_xlsx import DATA_START, fee_amount, row_amount, row_quantity
 from drawing.billing import line_amount, units_for
+from drawing.files import checksum
 from drawing.quote_template import LEDGER, PRINT, RATES
 from drawing.tabular import MAX_BYTES, Sheet, xlsx_sheets
 from drawing.xlsx_xml import protections
@@ -26,8 +26,7 @@ from .model import Identity, Item, Offer, Snapshot, trimmed
 def fingerprint(path):
     if not path.is_file() or path.suffix.lower() != ".xlsx" or path.stat().st_size > MAX_BYTES:
         raise ValueError("请选择本软件生成且不超过 100 MB 的完整 XLSX 报价表。")
-    with path.open("rb") as src:
-        return hashlib.file_digest(src, "sha256").hexdigest()
+    return checksum(path)
 
 
 def verify_snapshot(snapshot: Snapshot | Form):

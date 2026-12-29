@@ -10,20 +10,17 @@ import json
 from dataclasses import asdict, replace
 from pathlib import Path
 
+from drawing.logo import verify_logo
+
 from .model import IDENTITY_LIMITS, Snapshot
 from .reader import read_offer, verify_snapshot
 
 
 def logo_bytes(path):
     """去掉元数据、按展示尺寸重采样。生成客户报价时必须单独指定图片。"""
-    from PIL import Image
-
     from csv_to_quote_xlsx import prepare_logo
 
-    with Image.open(path) as image:
-        if image.format not in ("PNG", "JPEG") or image.width * image.height > 30_000_000:
-            raise ValueError("仅支持 3000 万像素以内的 PNG 和 JPEG 公司标志。")
-        image.verify()
+    verify_logo(path)
     return prepare_logo(path, 144, 60).ref.getvalue()
 
 

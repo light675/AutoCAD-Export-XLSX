@@ -29,4 +29,5 @@ GUIDES = (
     Guide("全屋木作与试画", "docs/WOODWORK.md", "指南/全屋出图指南.txt"),
     Guide("连接 AI 与 MCP", "docs/MCP.md", "指南/AI 与 MCP 指南.txt"),
     Guide("开发者接口", "docs/API.md", "指南/API 指南.txt"),
+    Guide("设计对话与知识库", "docs/STUDIO.md", "指南/设计对话与知识库.txt"),
 )

@@ -10,6 +10,7 @@ import re
 import secrets
 import socket
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from drawing.naming.offline import LocalModel
@@ -45,6 +46,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def _error(self, code, message):
         self._reply(*failure(code, message))
+        if self.command == "POST":
+            self._finish_rejected_post()
+
+    def _finish_rejected_post(self):
+        # 请求头和正文可能分开发送。直接关闭仍有入站数据的套接字会使 Windows
+        # 客户端在读完错误 JSON 前收到连接重置。先结束发送，再有限地丢弃在途数据。
+        try:
+            self.connection.shutdown(socket.SHUT_WR)
+            remaining = 64 * 1024
+            deadline = time.monotonic() + 0.05
+            while remaining and (timeout := deadline - time.monotonic()) > 0:
+                self.connection.settimeout(timeout)
+                block = self.connection.recv(min(remaining, 8192))
+                if not block:
+                    break
+                remaining -= len(block)
+        except OSError:
+            # 对端已关闭、超时或服务停止，不再尝试发送第二份响应。
+            pass
 
     def _allowed(self):
         port = self.server.server_port

@@ -87,6 +87,60 @@ def icon(name, color=GREEN, size=20):
         rect(14, 3, 7, 7)
         rect(3, 14, 7, 7)
         rect(14, 14, 7, 7)
+    elif name == "chat":
+        path = QPainterPath(QPointF(6, 4))
+        path.lineTo(18, 4)
+        path.quadTo(21, 4, 21, 7)
+        path.lineTo(21, 15)
+        path.quadTo(21, 18, 18, 18)
+        path.lineTo(11, 18)
+        path.lineTo(6, 21)
+        path.lineTo(6, 18)
+        path.quadTo(3, 18, 3, 15)
+        path.lineTo(3, 7)
+        path.quadTo(3, 4, 6, 4)
+        p.drawPath(path)
+        line((7.5, 9), (16.5, 9))
+        line((7.5, 13), (13, 13))
+    elif name == "library":
+        rect(3, 4, 4, 16, 0.8)
+        rect(7, 4, 5, 16, 0.8)
+        line((14, 6), (18, 5), (22, 19), (18, 20), (14, 6))
+        line((3, 16), (7, 16))
+        line((7, 8), (12, 8))
+    elif name == "clip":
+        path = QPainterPath(QPointF(17, 11))
+        path.lineTo(10, 18)
+        path.cubicTo(5, 23, -1, 16, 4, 11)
+        path.lineTo(12, 3)
+        path.cubicTo(17, -1, 23, 5, 19, 9)
+        path.lineTo(10, 18)
+        p.drawPath(path)
+        path = QPainterPath(QPointF(15.5, 6.5))
+        path.lineTo(9, 13)
+        path.cubicTo(7, 15, 9.5, 17, 11.5, 15)
+        path.lineTo(18, 8.5)
+        p.drawPath(path)
+    elif name == "send":
+        line((12, 20), (12, 4))
+        line((5, 11), (12, 4), (19, 11))
+    elif name == "stop":
+        p.setBrush(QColor(color))
+        rect(6, 6, 12, 12, 2)
+    elif name == "compass":
+        circle(12, 5, 2.5)
+        line((10.5, 7), (4, 21))
+        line((13.5, 7), (20, 21))
+        p.drawArc(QRectF(2, 0, 20, 17), 218 * 16, 104 * 16)
+    elif name == "tools":
+        for x, y in ((4, 4), (14, 4), (4, 14)):
+            rect(x, y, 6, 6, 1.3)
+        line((14, 17), (20, 17))
+        line((17, 14), (17, 20))
+    elif name == "history":
+        p.drawArc(QRectF(3, 3, 18, 18), 162 * 16, -310 * 16)
+        line((2, 4), (2, 10), (7, 10))
+        line((12, 7), (12, 12), (15, 14))
     elif name in ("checks", "sheet", "file"):
         rect(4, 3, 16, 18, 2)
         if name == "checks":
